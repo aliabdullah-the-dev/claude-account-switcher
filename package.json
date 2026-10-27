@@ -1,0 +1,291 @@
+{
+  "name": "claude-account-switcher",
+  "displayName": "Claude Account Switcher",
+  "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
+  "version": "1.1.0",
+  "publisher": "ali-abdullah",
+  "author": {
+    "name": "Ali Abdullah"
+  },
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "claude",
+    "claude code",
+    "anthropic",
+    "accounts",
+    "switcher",
+    "multi-account"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "claudeAccounts.switch",
+        "title": "Switch Account",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.askNow",
+        "title": "Choose Account for This Project",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.projectSettings",
+        "title": "Saved Account for This Project",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.configureStartup",
+        "title": "Configure Startup Prompt",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.configureScope",
+        "title": "Choose Where the Account Is Stored",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.linkShared",
+        "title": "Link Shared Folders to an Account",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.openTerminal",
+        "title": "Open Terminal as Account",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.checkSymlinks",
+        "title": "Check Windows Developer Mode",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.openDevSettings",
+        "title": "Open Windows Developer Settings",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.openSettings",
+        "title": "Open Extension Settings",
+        "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.openOnboarding",
+        "title": "Open Setup Walkthrough",
+        "category": "Claude Accounts"
+      }
+    ],
+    "configuration": {
+      "title": "Claude Account Switcher",
+      "properties": {
+        "claudeAccounts.accounts": {
+          "type": "array",
+          "order": 1,
+          "markdownDescription": "Accounts you can switch between. Each account needs its own folder so each keeps its own login. An empty `configDir` means the default Claude folder (`~/.claude`). `${home}` and a leading `~` are expanded. Labels must be unique.",
+          "default": [
+            {
+              "label": "Main",
+              "configDir": ""
+            },
+            {
+              "label": "Work",
+              "configDir": "${home}/.claude-work"
+            }
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "description": "Name shown in the status bar and pickers."
+              },
+              "configDir": {
+                "type": "string",
+                "description": "Claude config folder for this account. Leave empty for the default (~/.claude)."
+              }
+            },
+            "required": [
+              "label",
+              "configDir"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "claudeAccounts.startupPrompt": {
+          "type": "string",
+          "order": 2,
+          "enum": [
+            "ask",
+            "never"
+          ],
+          "enumDescriptions": [
+            "When a project has no saved account, ask which account to use as the window opens.",
+            "Never ask at startup. Projects with a saved account are still switched automatically."
+          ],
+          "default": "ask",
+          "markdownDescription": "Whether to ask which account to use when a project opens. A choice saved for a project is always respected and never asked again."
+        },
+        "claudeAccounts.settingsScope": {
+          "type": "string",
+          "order": 3,
+          "enum": [
+            "global",
+            "workspace"
+          ],
+          "enumDescriptions": [
+            "Store the account in your user settings. All windows share it, so use one account at a time.",
+            "Store the account in each project's .vscode/settings.json, so two windows can use different accounts at the same time."
+          ],
+          "default": "global",
+          "markdownDescription": "Where the selected account is stored. `workspace` is what lets two projects open in two windows use two accounts at once. If your Claude Code extension refuses workspace-level settings, the extension falls back to `global` and tells you."
+        },
+        "claudeAccounts.excludeFromGit": {
+          "type": "boolean",
+          "order": 4,
+          "default": true,
+          "markdownDescription": "In `workspace` mode, when this extension creates `.vscode/settings.json`, add it to `.git/info/exclude` so it is never committed. Your `.gitignore` is not touched."
+        },
+        "claudeAccounts.autoReload": {
+          "type": "boolean",
+          "order": 5,
+          "default": true,
+          "markdownDescription": "When a project's saved account differs from the active one at startup, reload the window automatically so the Claude Code extension picks it up. Turn off to get a notification with a Reload button instead."
+        },
+        "claudeAccounts.showStatusBar": {
+          "type": "boolean",
+          "order": 6,
+          "default": true,
+          "description": "Show the account switcher in the status bar."
+        },
+        "claudeAccounts.sharedItems": {
+          "type": "array",
+          "order": 7,
+          "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. Login files (`.credentials.json`, `.claude.json`) are never linked.",
+          "default": [
+            "projects",
+            "commands",
+            "skills",
+            "agents",
+            "CLAUDE.md",
+            "settings.json"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "walkthroughs": [
+      {
+        "id": "claudeAccounts.setup",
+        "title": "Set up Claude Account Switcher",
+        "description": "Use more than one Claude plan in VS Code without losing projects, memory or settings.",
+        "steps": [
+          {
+            "id": "devmode",
+            "title": "Turn on Developer Mode (Windows)",
+            "description": "Windows only allows file links when Developer Mode is on. This is what lets accounts share CLAUDE.md and settings.\n[Open Developer Settings](command:claudeAccounts.openDevSettings)\n[Check my setup](command:claudeAccounts.checkSymlinks)",
+            "media": {
+              "markdown": "media/walkthrough/devmode.md"
+            },
+            "completionEvents": [
+              "onCommand:claudeAccounts.checkSymlinks"
+            ]
+          },
+          {
+            "id": "settings",
+            "title": "Review your accounts and settings",
+            "description": "Name your accounts and choose where each keeps its login. Check the startup prompt setting while you are there.\n[Open extension settings](command:claudeAccounts.openSettings)",
+            "media": {
+              "markdown": "media/walkthrough/settings.md"
+            },
+            "completionEvents": [
+              "onCommand:claudeAccounts.openSettings"
+            ]
+          },
+          {
+            "id": "link",
+            "title": "Link shared folders",
+            "description": "Point your second account at the same history, project memory and customizations as your main one.\n[Link shared folders](command:claudeAccounts.linkShared)",
+            "media": {
+              "markdown": "media/walkthrough/link.md"
+            },
+            "completionEvents": [
+              "onCommand:claudeAccounts.linkShared"
+            ]
+          },
+          {
+            "id": "login",
+            "title": "Sign in to your other account",
+            "description": "Open a terminal for that account and run /login once.\n[Open terminal as account](command:claudeAccounts.openTerminal)",
+            "media": {
+              "markdown": "media/walkthrough/login.md"
+            },
+            "completionEvents": [
+              "onCommand:claudeAccounts.openTerminal"
+            ]
+          },
+          {
+            "id": "scope",
+            "title": "Choose where the account is stored",
+            "description": "Global is simplest. Per project lets two windows use two accounts at the same time.\n[Choose where the account is stored](command:claudeAccounts.configureScope)",
+            "media": {
+              "markdown": "media/walkthrough/scope.md"
+            },
+            "completionEvents": [
+              "onCommand:claudeAccounts.configureScope"
+            ]
+          },
+          {
+            "id": "startup",
+            "title": "Choose how startup works",
+            "description": "Decide whether VS Code asks which account to use when a project opens, and save a choice per project so you are never asked twice.\n[Configure startup prompt](command:claudeAccounts.configureStartup)",
+            "media": {
+              "markdown": "media/walkthrough/startup.md"
+            },
+            "completionEvents": [
+              "onCommand:claudeAccounts.configureStartup"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "build": "node esbuild.js",
+    "test": "tsc -p tsconfig.test.json && node --test out/test/*.test.js",
+    "vscode:prepublish": "node esbuild.js --production",
+    "package": "npm run typecheck && npm test && vsce package --no-dependencies --allow-missing-repository",
+    "test:integration": "npm run build && tsc -p tsconfig.test.json && node out/test/integration/runTest.js",
+    "test:all": "npm test && npm run test:integration"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^18.19.0",
+    "@types/vscode": "^1.80.0",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.24.0",
+    "mocha": "^12.0.3",
+    "typescript": "^5.5.0"
+  }
+}

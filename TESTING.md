@@ -1,0 +1,33 @@
+# Manual test checklist
+
+Automated tests cannot open two real windows, so run this once on a Windows machine with two Claude accounts. Install the .vsix first.
+
+## A. Setup
+1. Windows Settings > System > For developers: Developer Mode on.
+2. Run **Claude Accounts: Check Windows Developer Mode**. Expect a message that file links work.
+3. Close other Claude Code sessions. Run **Link Shared Folders to an Account**, pick Work. Expect no errors in the output panel.
+4. Run **Open Terminal as Account**, pick Work, run `/login`, finish sign in. Close the terminal.
+
+## B. Global mode (default)
+1. Click the status bar item, pick Work, click Reload Window. Expect "Claude: Work" and the Work email in the Claude panel.
+2. Pick Main. Expect Main again after reload.
+
+## C. Startup prompt
+1. Open a folder with no saved account. Expect the picker.
+2. Pick "Always use Work here". Expect a reload, then Work, with a pin in the status bar.
+3. Close and reopen the folder. Expect no prompt.
+4. Open a second folder, pick "Never ask in this project". Reopen it. Expect no prompt.
+5. Run **Saved Account for This Project** and choose Forget. Reopen. Expect the prompt again.
+6. Open a third folder, pick "Stop asking at startup in every project". Expect no prompt in any new folder. Projects with a saved account still switch.
+
+## D. Per project mode, two windows at once
+1. Run **Choose Where the Account Is Stored** and pick Per project.
+2. Window 1: open project A, switch to Work, reload.
+3. Window 2 (File > New Window): open project B, switch to Main, reload.
+4. In both windows start a new Claude conversation. Window 1 must show the Work account and window 2 the Main account. Check the email in each Claude panel.
+5. Check `.vscode/settings.json` in project A contains `CLAUDE_CONFIG_DIR`, and `git status` in project A does not list it.
+6. If step 4 shows the same account in both windows, or you saw a warning about workspace-level settings, your Claude Code version refuses workspace settings. Switch back to Global, or use VS Code Profiles. Note the Claude Code extension version for a bug report.
+
+## E. Shared data
+1. In window 1 (Work) start a conversation in project A and let Claude save a memory note.
+2. Switch the window to Main, reopen project A. Expect the same history in `/resume` and the same project memory.

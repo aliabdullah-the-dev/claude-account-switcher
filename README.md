@@ -1,0 +1,68 @@
+# Claude Account Switcher
+
+Use more than one Claude plan in VS Code without losing your projects, history or memory. Created by Ali Abdullah.
+
+The Claude Code extension keeps your login, history and project memory in one config folder. This extension gives each account its own folder (so each keeps its own login), links the folders you want shared (history, project memory, skills, settings), and lets you switch from the status bar.
+
+## Features
+
+- **Status bar switcher.** Shows the active account, with a pin icon when the project has a saved account.
+- **Ask at startup.** When a project opens with no saved account, a picker asks which one to use:
+  - *Use now* switches for this time only.
+  - *Always use X here* saves the account for the project and never asks again.
+  - *Never ask in this project* keeps the active account and stops the prompt for that project.
+  - *Stop asking at startup* turns the prompt off everywhere. Saved project choices still apply.
+- **Saved choices per project.** Change or forget one with **Claude Accounts: Saved Account for This Project**.
+- **Choose where the account is stored.** *Global* (default) shares one account across all windows. *Per project* stores it in each project's `.vscode/settings.json` so two windows can run two different accounts at once. If your Claude Code extension refuses workspace-level settings, the extension notices, falls back to global and tells you. In per project mode the settings file is added to `.git/info/exclude` when this extension creates it, so it is never committed.
+- **Shared data.** One command links `projects`, `commands`, `skills`, `agents`, `CLAUDE.md` and `settings.json` from your main folder into each other account. Existing copies are renamed to `.bak`. Login files are never linked.
+- **Windows onboarding.** A setup walkthrough checks whether Developer Mode is on, opens the Windows setting for you, and guides you through accounts, linking, sign in and startup behaviour.
+
+## Getting started
+
+1. Install the extension and accept the setup offer on first run, which opens a walkthrough (reopen it any time with **Claude Accounts: Open Setup Walkthrough**).
+2. On Windows, turn on Developer Mode (Settings > System > For developers). Without it, `CLAUDE.md` and `settings.json` cannot be linked. Folders link without it.
+3. Close other Claude Code sessions and run **Link Shared Folders to an Account**.
+4. Run **Open Terminal as Account**, pick the other account and use `/login` once.
+5. Pick how startup should behave with **Configure Startup Prompt**.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `claudeAccounts.accounts` | Main (`~/.claude`), Work (`~/.claude-work`) | Accounts and their config folders. Labels must be unique. |
+| `claudeAccounts.startupPrompt` | `ask` | `ask` or `never`. Saved project choices always apply. |
+| `claudeAccounts.settingsScope` | `global` | `global` or `workspace`. Workspace lets two windows use two accounts at once. |
+| `claudeAccounts.excludeFromGit` | `true` | In workspace mode, add the created `.vscode/settings.json` to `.git/info/exclude`. |
+| `claudeAccounts.autoReload` | `true` | Reload automatically after a saved account is applied at startup. |
+| `claudeAccounts.showStatusBar` | `true` | Show the status bar item. |
+| `claudeAccounts.sharedItems` | projects, commands, skills, agents, CLAUDE.md, settings.json | What gets linked between accounts. |
+
+## Commands
+
+All are under the **Claude Accounts** category in the command palette: Switch Account, Choose Account for This Project, Saved Account for This Project, Configure Startup Prompt, Choose Where the Account Is Stored, Link Shared Folders to an Account, Open Terminal as Account, Check Windows Developer Mode, Open Windows Developer Settings, Open Extension Settings, Open Setup Walkthrough.
+
+## How it works
+
+Switching writes `CLAUDE_CONFIG_DIR` into your user-level `claudeCode.environmentVariables` setting and leaves any other variables in that list alone. The Claude Code extension reads it when it starts, so the window reloads after a switch. The extension makes no network requests and collects no telemetry. Saved project choices live in VS Code's own extension storage on your machine.
+
+## Limitations
+
+- In global mode the setting is shared, so two windows cannot reliably use different accounts. Use per project mode for that.
+- Per project mode depends on the Claude Code extension accepting workspace-level settings. Run `npm run test:integration` or follow `TESTING.md` section D to check your version.
+- A `CLAUDE_CONFIG_DIR` set in a workspace's `.vscode/settings.json` overrides this extension. You get a warning when that happens.
+- If another extension or settings sync keeps resetting `claudeCode.environmentVariables`, startup stops after one attempt and tells you, instead of reloading in a loop.
+- How fully the Claude Code extension honours `CLAUDE_CONFIG_DIR` depends on its version. Check the account shown in its sign-in panel after switching.
+- Remote sessions (SSH, WSL, containers) are untested. Paths are resolved on the machine where the extension runs.
+- If one login is a company seat, shared history and memory carry project details across both accounts. Check your employer's policy.
+
+## Development
+
+```
+npm install
+npm run typecheck
+npm test                  # unit and mocked-API tests
+npm run test:integration  # real VS Code in a throwaway profile
+npm run package
+```
+
+MIT licensed.

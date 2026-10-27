@@ -1,0 +1,472 @@
+/* Drives the real extension code against an in-memory fake of the VS Code API. */
+import { test, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const Module = require('module');
+
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const WORK_DIR = path.normalize(path.join(os.homedir(), '.claude-work'));
+const WALKTHROUGH_ID = 'ali-abdullah.claude-account-switcher#claudeAccounts.setup';
+
+interface World {
+  settings: Record<string, unknown>;
+  globalState: Record<string, unknown>;
+  workspaceStates: Record<string, Record<string, unknown>>;
+  project: { key: string; name: string; fsPath: string };
+  /** Workspace-level settings, one bag per project, like each window's own .vscode/settings.json. */
+  wsSettings: Record<string, Record<string, unknown>>;
+  rejectWorkspaceUpdate: boolean;
+  dropWorkspaceUpdate: boolean;
+  executed: Array<[string, ...unknown[]]>;
+  quickPickAnswers: Array<(items: Any[]) => Any>;
+  messageAnswers: Array<(msg: string, buttons: string[]) => string | undefined>;
+  quickPickCalls: number;
+  messages: string[];
+  warnings: string[];
+  commands: Record<string, () => Promise<void>>;
+}
+
+const defaults: Record<string, unknown> = {
+  'claudeAccounts.accounts': [
+    { label: 'Main', configDir: '' },
+    { label: 'Work', configDir: '${home}/.claude-work' },
+  ],
+  'claudeAccounts.startupPrompt': 'ask',
+  'claudeAccounts.autoReload': true,
+  'claudeAccounts.showStatusBar': true,
+  'claudeAccounts.sharedItems': ['projects'],
+};
+
+let world: World;
+
+function memento(bag: Record<string, unknown>): Any {
+  return {
+    get: (k: string) => bag[k],
+    update: async (k: string, v: unknown) => {
+      bag[k] = v;
+    },
+  };
+}
+
+function buildVscode(w: World): Any {
+  const statusItem = { text: '', tooltip: '', command: '', show() {}, hide() {}, dispose() {} };
+  const logChannel = { info() {}, warn() {}, error() {}, show() {}, dispose() {} };
+  return {
+    StatusBarAlignment: { Left: 1, Right: 2 },
+    ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+    QuickPickItemKind: { Separator: -1, Default: 0 },
+    Uri: { parse: (s: string) => ({ toString: () => s }) },
+    env: { openExternal: async () => true },
+    extensions: { getExtension: () => ({}) },
+    window: {
+      createOutputChannel: () => logChannel,
+      createStatusBarItem: () => statusItem,
+      createTerminal: () => ({ show() {}, sendText() {} }),
+      setStatusBarMessage: () => ({ dispose() {} }),
+      showQuickPick: async (items: Any[]) => {
+        w.quickPickCalls++;
+        const answer = w.quickPickAnswers.shift();
+        return answer ? answer(items) : undefined;
+      },
+      showInformationMessage: async (msg: string, ...buttons: Any[]) => {
+        w.messages.push(msg);
+        const btns = buttons.filter((b) => typeof b === 'string');
+        const answer = w.messageAnswers.shift();
+        return answer ? answer(msg, btns) : undefined;
+      },
+      showWarningMessage: async (msg: string) => {
+        w.warnings.push(msg);
+        return undefined;
+      },
+      showErrorMessage: async (msg: string) => {
+        w.warnings.push(`ERROR ${msg}`);
+        return undefined;
+      },
+    },
+    workspace: {
+      get workspaceFolders() {
+        return [{ uri: { scheme: 'file', fsPath: w.project.fsPath, toString: () => w.project.key } }];
+      },
+      workspaceFile: undefined,
+      get name() {
+        return w.project.name;
+      },
+      getConfiguration: (section: string) => {
+        const ws = () => (w.wsSettings[w.project.key] ??= {});
+        return {
+          get: (k: string, d?: unknown) => {
+            const full = `${section}.${k}`;
+            if (full in ws()) {
+              return ws()[full];
+            }
+            return full in w.settings ? w.settings[full] : full in defaults ? defaults[full] : d;
+          },
+          inspect: (k: string) => ({
+            globalValue: w.settings[`${section}.${k}`],
+            workspaceValue: ws()[`${section}.${k}`],
+          }),
+          update: async (k: string, v: unknown, target?: number) => {
+            const full = `${section}.${k}`;
+            if (target === 2) {
+              if (w.rejectWorkspaceUpdate) {
+                throw new Error('Unable to write to Workspace Settings because claudeCode.environmentVariables is a machine-scoped setting');
+              }
+              if (w.dropWorkspaceUpdate) {
+                return;
+              }
+              if (v === undefined) {
+                delete ws()[full];
+              } else {
+                ws()[full] = v;
+              }
+              return;
+            }
+            if (v === undefined) {
+              delete w.settings[full];
+            } else {
+              w.settings[full] = v;
+            }
+          },
+        };
+      },
+      onDidChangeConfiguration: () => ({ dispose() {} }),
+    },
+    commands: {
+      registerCommand: (id: string, fn: () => Promise<void>) => {
+        w.commands[id] = fn;
+        return { dispose() {} };
+      },
+      executeCommand: async (...args: Any[]) => {
+        w.executed.push(args as [string, ...unknown[]]);
+      },
+    },
+  };
+}
+
+// The extension keeps the module it first required, so hand it a proxy that always reads the current world.
+const worldProxy = new Proxy({} as World, {
+  get: (_t, prop) => (world as Any)[prop],
+  set: (_t, prop, value) => {
+    (world as Any)[prop] = value;
+    return true;
+  },
+});
+
+const originalLoad = Module._load;
+Module._load = function (request: string, ...rest: unknown[]) {
+  if (request === 'vscode') {
+    return buildVscode(worldProxy);
+  }
+  return originalLoad.call(this, request, ...rest);
+};
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const ext = require('../src/extension') as typeof import('../src/extension');
+
+const tempDirs: string[] = [];
+function tempProject(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-proj-'));
+  fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });
+  tempDirs.push(dir);
+  return dir;
+}
+
+function freshWorld(): World {
+  return {
+    wsSettings: {},
+    rejectWorkspaceUpdate: false,
+    dropWorkspaceUpdate: false,
+    settings: {},
+    globalState: { onboardingDone: true },
+    workspaceStates: {},
+    project: { key: 'file:///proj-a', name: 'proj-a', fsPath: tempProject() },
+    executed: [],
+    quickPickAnswers: [],
+    messageAnswers: [],
+    quickPickCalls: 0,
+    messages: [],
+    warnings: [],
+    commands: {},
+  };
+}
+
+async function openWindow(): Promise<Any> {
+  const ws = (world.workspaceStates[world.project.key] ??= {});
+  const api = ext.activate({
+    subscriptions: [],
+    globalState: memento(world.globalState),
+    workspaceState: memento(ws),
+    extension: { id: 'ali-abdullah.claude-account-switcher' },
+  } as Any);
+  await api.ready;
+  return api;
+}
+
+function expireAnswered(): void {
+  delete (world.workspaceStates[world.project.key] ??= {})['answeredAt'];
+  delete world.globalState['lastApply'];
+}
+
+const pick = (match: RegExp) => (items: Any[]) => items.find((i) => i.choice && match.test(i.label));
+const reloads = () => world.executed.filter((e) => e[0] === 'workbench.action.reloadWindow').length;
+const envValue = () => (world.settings['claudeCode.environmentVariables'] as Any[] | undefined)?.[0]?.value;
+
+beforeEach(() => {
+  world = freshWorld();
+});
+
+test('asks at startup, saves "always use Work here", reloads once, then never asks again', async () => {
+  world.quickPickAnswers.push(pick(/Always use Work here/));
+  await openWindow();
+  assert.equal(world.quickPickCalls, 1);
+  assert.equal(envValue(), WORK_DIR);
+  assert.equal(reloads(), 1);
+  assert.deepEqual((world.globalState['projectChoices'] as Any)['file:///proj-a'], { mode: 'account', account: 'Work' });
+
+  // The reloaded window: setting now points at Work and the choice is saved.
+  expireAnswered();
+  await openWindow();
+  assert.equal(world.quickPickCalls, 1, 'no second prompt');
+  assert.equal(reloads(), 1, 'no second reload');
+});
+
+test('"Use now" switches without saving anything for the project', async () => {
+  world.quickPickAnswers.push(pick(/^\$\(account\) Work/));
+  await openWindow();
+  assert.equal(envValue(), WORK_DIR);
+  assert.equal(world.globalState['projectChoices'], undefined);
+  // Next session asks again.
+  expireAnswered();
+  world.quickPickAnswers.push(() => undefined);
+  await openWindow();
+  assert.equal(world.quickPickCalls, 2);
+});
+
+test('"Never ask in this project" saves a skip and changes nothing else', async () => {
+  world.quickPickAnswers.push(pick(/Never ask in this project/));
+  await openWindow();
+  assert.equal(envValue(), undefined);
+  assert.equal(reloads(), 0);
+  expireAnswered();
+  await openWindow();
+  assert.equal(world.quickPickCalls, 1);
+});
+
+test('"Stop asking at startup" turns the prompt off globally, with undo', async () => {
+  world.quickPickAnswers.push(pick(/Stop asking at startup/));
+  await openWindow();
+  assert.equal(world.settings['claudeAccounts.startupPrompt'], 'never');
+  expireAnswered();
+  world.project = { key: 'file:///proj-b', name: 'proj-b', fsPath: tempProject() };
+  await openWindow();
+  assert.equal(world.quickPickCalls, 1, 'other projects are not asked either');
+
+  world = { ...freshWorld(), settings: {} };
+  world.quickPickAnswers.push(pick(/Stop asking at startup/));
+  world.messageAnswers.push(() => 'Undo');
+  await openWindow();
+  assert.equal(world.settings['claudeAccounts.startupPrompt'], 'ask');
+});
+
+test('escape leaves everything alone and asks again next time', async () => {
+  world.quickPickAnswers.push(() => undefined);
+  await openWindow();
+  assert.equal(envValue(), undefined);
+  assert.equal(reloads(), 0);
+  world.quickPickAnswers.push(() => undefined);
+  await openWindow();
+  assert.equal(world.quickPickCalls, 2);
+});
+
+test('startupPrompt=never skips the question but saved projects still switch', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  await openWindow();
+  assert.equal(world.quickPickCalls, 0);
+
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  await openWindow();
+  assert.equal(world.quickPickCalls, 0);
+  assert.equal(envValue(), WORK_DIR);
+  assert.equal(reloads(), 1);
+});
+
+test('a project pinned to Main switches back from Work and removes the env var', async () => {
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'CLAUDE_CONFIG_DIR', value: WORK_DIR }];
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Main' } };
+  await openWindow();
+  assert.equal(world.settings['claudeCode.environmentVariables'], undefined);
+  assert.equal(reloads(), 1);
+});
+
+test('other environment variables survive a switch', async () => {
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'KEEP', value: 'me' }];
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  await openWindow();
+  const env = world.settings['claudeCode.environmentVariables'] as Any[];
+  assert.deepEqual(env[0], { name: 'KEEP', value: 'me' });
+  assert.equal(env[1].value, WORK_DIR);
+});
+
+test('loop guard: if the setting is reset right after an apply, warn instead of reloading forever', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  await openWindow();
+  assert.equal(reloads(), 1);
+  delete world.settings['claudeCode.environmentVariables']; // something reset it
+  await openWindow();
+  assert.equal(reloads(), 1, 'no second reload');
+  assert.ok(world.warnings.some((w) => /did not stick/.test(w)));
+});
+
+test('autoReload=false asks instead of reloading', async () => {
+  world.settings['claudeAccounts.autoReload'] = false;
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  await openWindow();
+  assert.equal(reloads(), 0);
+  assert.ok(world.messages.some((m) => /Reload the window/.test(m)));
+});
+
+test('manual switch offers to remember the account for the project', async () => {
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  world.messageAnswers.push((_m, buttons) => buttons.find((b) => /Always use Work here/.test(b)));
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(envValue(), WORK_DIR);
+  assert.deepEqual((world.globalState['projectChoices'] as Any)['file:///proj-a'], { mode: 'account', account: 'Work' });
+  assert.equal(reloads(), 1);
+});
+
+test('project settings command can forget a saved choice', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'skip' } };
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => /Forget/.test(i.label)));
+  await world.commands['claudeAccounts.projectSettings']();
+  assert.equal((world.globalState['projectChoices'] as Any)['file:///proj-a'], undefined);
+});
+
+test('first run shows the welcome message instead of the account prompt and can open the walkthrough', async () => {
+  delete world.globalState['onboardingDone'];
+  world.messageAnswers.push(() => 'Start setup');
+  await openWindow();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(world.quickPickCalls, 0);
+  assert.ok(world.messages.some((m) => /ready/.test(m)));
+  assert.equal(world.globalState['onboardingDone'], true);
+  const opened = world.executed.find((e) => e[0] === 'workbench.action.openWalkthrough');
+  assert.ok(opened);
+  assert.equal(opened[1], WALKTHROUGH_ID);
+});
+
+test('welcome is shown only once', async () => {
+  delete world.globalState['onboardingDone'];
+  await openWindow();
+  const first = world.messages.length;
+  await openWindow();
+  assert.equal(world.messages.length, first);
+});
+
+// ---------------------------------------------------------------- per-project (workspace) scope
+
+const wsEnv = (key: string): Any[] | undefined => world.wsSettings[key]?.['claudeCode.environmentVariables'] as Any[] | undefined;
+const noPrompt = () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeAccounts.settingsScope'] = 'workspace';
+};
+
+test('workspace scope stores the account per project and leaves user settings clean', async () => {
+  noPrompt();
+  const api = await openWindow();
+  assert.equal(await api.switchAccount('Work'), 'changed');
+  assert.equal(wsEnv('file:///proj-a')?.[0].value, WORK_DIR);
+  assert.equal(envValue(), undefined, 'global setting untouched');
+});
+
+test('two windows can hold two different accounts at once', async () => {
+  noPrompt();
+  world.project = { key: 'file:///proj-a', name: 'proj-a', fsPath: tempProject() };
+  let api = await openWindow();
+  await api.switchAccount('Work');
+
+  world.project = { key: 'file:///proj-b', name: 'proj-b', fsPath: tempProject() };
+  api = await openWindow();
+  await api.switchAccount('Work');
+  await api.switchAccount('Main');
+
+  assert.equal(wsEnv('file:///proj-a')?.[0].value, WORK_DIR, 'window A keeps Work');
+  assert.equal(wsEnv('file:///proj-b'), undefined, 'window B is on Main');
+  assert.equal(envValue(), undefined, 'nothing leaks into the shared user setting');
+});
+
+test('switching in workspace mode clears a leftover user-level value so Main stays Main', async () => {
+  noPrompt();
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'CLAUDE_CONFIG_DIR', value: WORK_DIR }, { name: 'KEEP', value: '1' }];
+  const api = await openWindow();
+  await api.switchAccount('Work');
+  assert.deepEqual(world.settings['claudeCode.environmentVariables'], [{ name: 'KEEP', value: '1' }]);
+  assert.equal(wsEnv('file:///proj-a')?.[0].value, WORK_DIR);
+});
+
+test('workspace mode adds the settings file to .git/info/exclude, once, and can be turned off', async () => {
+  noPrompt();
+  const api = await openWindow();
+  await api.switchAccount('Work');
+  const exclude = path.join(world.project.fsPath, '.git', 'info', 'exclude');
+  assert.match(fs.readFileSync(exclude, 'utf8'), /\.vscode\/settings\.json/);
+  await api.switchAccount('Main');
+  await api.switchAccount('Work');
+  assert.equal(fs.readFileSync(exclude, 'utf8').split('.vscode/settings.json').length - 1, 1);
+
+  world = freshWorld();
+  noPrompt();
+  world.settings['claudeAccounts.excludeFromGit'] = false;
+  const api2 = await openWindow();
+  await api2.switchAccount('Work');
+  assert.equal(fs.existsSync(path.join(world.project.fsPath, '.git', 'info', 'exclude')), false);
+});
+
+test('falls back to the global setting, with a warning, when the workspace write is rejected', async () => {
+  noPrompt();
+  world.rejectWorkspaceUpdate = true;
+  const api = await openWindow();
+  assert.equal(await api.switchAccount('Work'), 'changed');
+  assert.equal(envValue(), WORK_DIR);
+  assert.ok(world.warnings.some((w) => /did not accept a workspace-level setting/.test(w)));
+});
+
+test('falls back to the global setting when the workspace write is silently dropped', async () => {
+  noPrompt();
+  world.dropWorkspaceUpdate = true;
+  const api = await openWindow();
+  await api.switchAccount('Work');
+  assert.equal(envValue(), WORK_DIR);
+  assert.ok(world.warnings.some((w) => /did not accept a workspace-level setting/.test(w)));
+});
+
+test('choosing workspace scope re-applies the active account at the new scope', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'CLAUDE_CONFIG_DIR', value: WORK_DIR }];
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => i.value === 'workspace'));
+  await world.commands['claudeAccounts.configureScope']();
+  assert.equal(world.settings['claudeAccounts.settingsScope'], 'workspace');
+  assert.equal(wsEnv('file:///proj-a')?.[0].value, WORK_DIR);
+  assert.equal(world.settings['claudeCode.environmentVariables'], undefined);
+});
+
+test('a project pinned to Work applies it at workspace scope on open', async () => {
+  world.settings['claudeAccounts.settingsScope'] = 'workspace';
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  await openWindow();
+  assert.equal(wsEnv('file:///proj-a')?.[0].value, WORK_DIR);
+  assert.equal(reloads(), 1);
+});
+
+after(() => {
+  for (const d of tempDirs) {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,748 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import * as vscode from 'vscode';
+import {
+  Account,
+  EnvVar,
+  applyAccount,
+  currentDir,
+  expand,
+  findActive,
+  mainDir,
+  readEmail,
+  sameDir,
+  sanitizeAccounts,
+  ENV_NAME,
+} from './accounts';
+import { decideStartup, StartupPromptMode } from './decision';
+import { checkFileSymlinks } from './devmode';
+import { excludeFromGit } from './gitExclude';
+import { linkShared } from './linker';
+import { ProjectChoice, ProjectStore } from './projectStore';
+
+const SELF = 'claudeAccounts';
+const CLAUDE = 'claudeCode';
+const ENV_KEY = 'environmentVariables';
+const CLAUDE_EXTENSION_ID = 'anthropic.claude-code';
+
+const KEY_ONBOARDING_DONE = 'onboardingDone';
+const KEY_LAST_APPLY = 'lastApply';
+const KEY_ANSWERED_AT = 'answeredAt';
+const RECENT_MS = 20_000;
+const RELOAD_DELAY_MS = 600;
+
+type AskChoice =
+  | { kind: 'once'; account: Account }
+  | { kind: 'remember'; account: Account }
+  | { kind: 'skipProject' }
+  | { kind: 'disableStartup' };
+
+interface ChoiceItem extends vscode.QuickPickItem {
+  choice?: AskChoice;
+}
+
+let context: vscode.ExtensionContext;
+let store: ProjectStore;
+let statusItem: vscode.StatusBarItem;
+let out: vscode.LogOutputChannel;
+
+export interface ExtensionApi {
+  /** Resolves when the startup flow for this window has finished. */
+  ready: Promise<void>;
+  /** Switches account by label with no prompts and no reload. Intended for tests and other extensions. */
+  switchAccount(label: string): Promise<'unchanged' | 'changed' | 'failed'>;
+}
+
+// ---------------------------------------------------------------- settings
+
+function ownConfig(): vscode.WorkspaceConfiguration {
+  return vscode.workspace.getConfiguration(SELF);
+}
+
+function accounts(): Account[] {
+  return sanitizeAccounts(ownConfig().get<unknown>('accounts'));
+}
+
+function startupMode(): StartupPromptMode {
+  return ownConfig().get<string>('startupPrompt') === 'never' ? 'never' : 'ask';
+}
+
+export type SettingsScope = 'global' | 'workspace';
+
+function settingsScope(): SettingsScope {
+  return ownConfig().get<string>('settingsScope') === 'workspace' ? 'workspace' : 'global';
+}
+
+function sharedItems(): string[] {
+  const raw = ownConfig().get<unknown>('sharedItems');
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+}
+
+function effectiveEnv(): EnvVar[] | undefined {
+  return vscode.workspace.getConfiguration(CLAUDE).get<EnvVar[]>(ENV_KEY);
+}
+
+function accountDir(a: Account): string {
+  return a.configDir ? expand(a.configDir) : '';
+}
+
+function activeAccount(list: Account[]): Account | undefined {
+  return findActive(list, effectiveEnv());
+}
+
+// ---------------------------------------------------------------- project identity
+
+function projectKey(): string | undefined {
+  const file = vscode.workspace.workspaceFile;
+  if (file && file.scheme !== 'untitled') {
+    return file.toString();
+  }
+  return vscode.workspace.workspaceFolders?.[0]?.uri.toString();
+}
+
+function projectName(): string {
+  return vscode.workspace.name ?? 'this project';
+}
+
+// ---------------------------------------------------------------- status bar
+
+function refreshStatus(): void {
+  if (!ownConfig().get<boolean>('showStatusBar', true)) {
+    statusItem.hide();
+    return;
+  }
+  const list = accounts();
+  const active = activeAccount(list);
+  const key = projectKey();
+  const choice = key ? store.get(key) : undefined;
+  const pinned = choice?.mode === 'account' ? ' $(pin)' : '';
+
+  if (active) {
+    const email = readEmail(accountDir(active));
+    statusItem.text = `$(account) Claude: ${active.label}${pinned}`;
+    statusItem.tooltip =
+      `Claude Code account: ${active.label}${email ? ` (${email})` : ''}\n` +
+      `${describeChoice(choice)}\nClick to switch.`;
+  } else {
+    statusItem.text = '$(account) Claude: custom';
+    statusItem.tooltip = `${ENV_NAME} is ${currentDir(effectiveEnv())}, which is not in claudeAccounts.accounts.\nClick to switch.`;
+  }
+  statusItem.show();
+}
+
+function describeChoice(choice: ProjectChoice | undefined): string {
+  if (!choice) {
+    return 'No saved account for this project.';
+  }
+  return choice.mode === 'skip'
+    ? 'This project never asks and keeps the active account.'
+    : `This project always uses ${choice.account}.`;
+}
+
+// ---------------------------------------------------------------- applying an account
+
+function claudeConfig(): vscode.WorkspaceConfiguration {
+  return vscode.workspace.getConfiguration(CLAUDE);
+}
+
+/** User-level write. Shared by every window. Returns true if it changed. */
+async function writeGlobal(dir: string): Promise<boolean> {
+  const cfg = claudeConfig();
+  const globalEnv = cfg.inspect<EnvVar[]>(ENV_KEY)?.globalValue ?? [];
+  if (sameDir(currentDir(globalEnv), dir)) {
+    return false;
+  }
+  const next = applyAccount(globalEnv, dir);
+  await cfg.update(ENV_KEY, next.length ? next : undefined, vscode.ConfigurationTarget.Global);
+  return true;
+}
+
+class ScopeRejectedError extends Error {}
+
+function singleFolderRoot(): string | undefined {
+  // With a .code-workspace file the workspace settings live in that file, not .vscode/settings.json.
+  if (vscode.workspace.workspaceFile) {
+    return undefined;
+  }
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  return folder && folder.uri.scheme === 'file' ? folder.uri.fsPath : undefined;
+}
+
+/**
+ * Per-project write. Each window carries its own account, so two windows can run different
+ * accounts at the same time. Any leftover user-level value is cleared so "Main" means no variable anywhere.
+ */
+async function writeWorkspace(dir: string): Promise<boolean> {
+  let changed = false;
+  const before = claudeConfig().inspect<EnvVar[]>(ENV_KEY);
+  if (currentDir(before?.globalValue)) {
+    changed = (await writeGlobal('')) || changed;
+  }
+  const wsEnv = before?.workspaceValue ?? [];
+  if (sameDir(currentDir(wsEnv), dir)) {
+    return changed;
+  }
+  const root = singleFolderRoot();
+  const settingsFileExisted = root ? fs.existsSync(path.join(root, '.vscode', 'settings.json')) : true;
+
+  const next = applyAccount(wsEnv, dir);
+  await claudeConfig().update(ENV_KEY, next.length ? next : undefined, vscode.ConfigurationTarget.Workspace);
+
+  // Some versions drop machine-scoped settings silently, so confirm the value really landed.
+  const after = vscode.workspace.getConfiguration(CLAUDE).inspect<EnvVar[]>(ENV_KEY);
+  if (!sameDir(currentDir(after?.workspaceValue), dir)) {
+    throw new ScopeRejectedError('the value was not stored at workspace level');
+  }
+
+  if (root && dir && !settingsFileExisted && ownConfig().get<boolean>('excludeFromGit', true)) {
+    const result = excludeFromGit(root, '.vscode/settings.json');
+    out.info(`Git exclude for .vscode/settings.json: ${result}`);
+  }
+  return true;
+}
+
+/** Writes CLAUDE_CONFIG_DIR at the scope the user chose, falling back to user level if workspace is refused. */
+async function writeAccountSetting(acct: Account): Promise<boolean> {
+  const dir = accountDir(acct);
+  const hasFolder = !!vscode.workspace.workspaceFolders?.length;
+  if (settingsScope() === 'workspace' && hasFolder) {
+    try {
+      return await writeWorkspace(dir);
+    } catch (err) {
+      out.warn(`Workspace-level write failed, using the global setting instead: ${String(err)}`);
+      void vscode.window.showWarningMessage(
+        'Your Claude Code extension did not accept a workspace-level setting, so the account was set globally instead. Two windows will share it. Set claudeAccounts.settingsScope to "global" to stop seeing this.'
+      );
+      return writeGlobal(dir);
+    }
+  }
+  return writeGlobal(dir);
+}
+
+function workspaceOverride(): string {
+  const insp = vscode.workspace.getConfiguration(CLAUDE).inspect<EnvVar[]>(ENV_KEY);
+  return currentDir(insp?.workspaceValue) || currentDir(insp?.workspaceFolderValue);
+}
+
+type SwitchOutcome = 'unchanged' | 'changed' | 'failed';
+
+async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promise<SwitchOutcome> {
+  let changed: boolean;
+  try {
+    changed = await writeAccountSetting(acct);
+  } catch (err) {
+    out.error(`Could not write ${CLAUDE}.${ENV_KEY}: ${String(err)}`);
+    const installed = vscode.extensions.getExtension(CLAUDE_EXTENSION_ID);
+    void vscode.window.showErrorMessage(
+      installed
+        ? `Could not switch account: ${String((err as Error).message ?? err)}`
+        : 'Could not switch account because the Claude Code extension (anthropic.claude-code) is not installed.'
+    );
+    return 'failed';
+  }
+  refreshStatus();
+  if (!changed) {
+    return 'unchanged';
+  }
+  out.info(`Switched to ${acct.label} (${accountDir(acct) || 'default folder'}) via ${how}.`);
+
+  const override = settingsScope() === 'global' ? workspaceOverride() : '';
+  if (override) {
+    void vscode.window.showWarningMessage(
+      `This workspace sets its own ${ENV_NAME} (${override}) in .vscode/settings.json, which overrides the switcher here.`
+    );
+  }
+
+  if (how === 'api') {
+    return 'changed';
+  }
+
+  if (how === 'startup' && ownConfig().get<boolean>('autoReload', true)) {
+    const key = projectKey();
+    await context.globalState.update(KEY_LAST_APPLY, { key, ts: Date.now() });
+    vscode.window.setStatusBarMessage(`Claude account: switching to ${acct.label}, reloading...`, RELOAD_DELAY_MS + 1000);
+    await new Promise((r) => setTimeout(r, RELOAD_DELAY_MS));
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+    return 'changed';
+  }
+
+  const key = projectKey();
+  const saved = key ? store.get(key) : undefined;
+  const buttons = ['Reload Window'];
+  const rememberLabel =
+    key && !(saved?.mode === 'account' && saved.account === acct.label) ? `Always use ${acct.label} here` : undefined;
+  if (rememberLabel) {
+    buttons.push(rememberLabel);
+  }
+  const pick = await vscode.window.showInformationMessage(
+    `Claude Code account set to ${acct.label}. Reload the window so the extension picks it up. If this account has not signed in yet, use "Open Terminal as Account" and run /login.`,
+    ...buttons
+  );
+  if (pick && pick === rememberLabel && key) {
+    await store.set(key, { mode: 'account', account: acct.label });
+    refreshStatus();
+  }
+  if (pick) {
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  }
+  return 'changed';
+}
+
+// ---------------------------------------------------------------- pickers
+
+async function askWhichAccount(opts: { allowDisable: boolean }): Promise<AskChoice | undefined> {
+  const list = accounts();
+  if (!list.length) {
+    void vscode.window.showWarningMessage('No accounts configured. Add some under claudeAccounts.accounts.');
+    return undefined;
+  }
+  const active = activeAccount(list);
+  const detail = (a: Account): string => accountDir(a) || 'Default folder (~/.claude)';
+  const desc = (a: Account): string => readEmail(accountDir(a)) + (a === active ? '  (active)' : '');
+
+  const items: ChoiceItem[] = [
+    { label: 'Use now', kind: vscode.QuickPickItemKind.Separator },
+    ...list.map<ChoiceItem>((a) => ({
+      label: `$(account) ${a.label}`,
+      description: desc(a),
+      detail: detail(a),
+      choice: { kind: 'once', account: a },
+    })),
+    { label: 'Remember for this project', kind: vscode.QuickPickItemKind.Separator },
+    ...list.map<ChoiceItem>((a) => ({
+      label: `$(pin) Always use ${a.label} here`,
+      description: 'Saved, you will not be asked again',
+      choice: { kind: 'remember', account: a },
+    })),
+    { label: 'Other', kind: vscode.QuickPickItemKind.Separator },
+    {
+      label: '$(circle-slash) Never ask in this project',
+      description: 'Keep whichever account is active',
+      choice: { kind: 'skipProject' },
+    },
+  ];
+  if (opts.allowDisable) {
+    items.push({
+      label: '$(bell-slash) Stop asking at startup in every project',
+      description: 'Saved project choices still apply. Turn back on any time.',
+      choice: { kind: 'disableStartup' },
+    });
+  }
+  const picked = await vscode.window.showQuickPick(items, {
+    title: `Claude Code: which account for ${projectName()}?`,
+    placeHolder: 'Pick an account, or press Escape to decide later',
+    ignoreFocusOut: true,
+  });
+  return picked?.choice;
+}
+
+async function markAnswered(): Promise<void> {
+  await context.workspaceState.update(KEY_ANSWERED_AT, Date.now());
+}
+
+async function handleAskChoice(choice: AskChoice): Promise<void> {
+  const key = projectKey();
+  switch (choice.kind) {
+    case 'once':
+      await markAnswered();
+      await switchTo(choice.account, 'startup');
+      return;
+    case 'remember':
+      if (key) {
+        await store.set(key, { mode: 'account', account: choice.account.label });
+      }
+      await markAnswered();
+      refreshStatus();
+      await switchTo(choice.account, 'startup');
+      return;
+    case 'skipProject':
+      if (key) {
+        await store.set(key, { mode: 'skip' });
+      }
+      await markAnswered();
+      refreshStatus();
+      void vscode.window.showInformationMessage(
+        'Got it. This project will not ask again. Undo it with "Claude Accounts: Saved Account for This Project".'
+      );
+      return;
+    case 'disableStartup': {
+      await ownConfig().update('startupPrompt', 'never', vscode.ConfigurationTarget.Global);
+      await markAnswered();
+      const undo = await vscode.window.showInformationMessage(
+        'The startup prompt is off. Projects with a saved account will still switch automatically.',
+        'Undo'
+      );
+      if (undo === 'Undo') {
+        await ownConfig().update('startupPrompt', 'ask', vscode.ConfigurationTarget.Global);
+      }
+      return;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- startup flow
+
+async function runStartup(onboardingJustShown: boolean): Promise<void> {
+  const list = accounts();
+  const key = projectKey();
+  const active = activeAccount(list);
+  const lastApply = context.globalState.get<{ key?: string; ts?: number }>(KEY_LAST_APPLY);
+  const answeredAt = context.workspaceState.get<number>(KEY_ANSWERED_AT) ?? 0;
+  const now = Date.now();
+
+  const decision = decideStartup({
+    hasProject: !!key,
+    accountLabels: list.map((a) => a.label),
+    activeLabel: active?.label,
+    mode: startupMode(),
+    choice: key ? store.get(key) : undefined,
+    answeredRecently: now - answeredAt < RECENT_MS,
+    appliedRecently: !!lastApply && lastApply.key === key && now - (lastApply.ts ?? 0) < RECENT_MS,
+    onboardingJustShown,
+  });
+  out.info(`Startup decision: ${JSON.stringify(decision)}`);
+
+  switch (decision.action) {
+    case 'none':
+      return;
+    case 'apply': {
+      const acct = list.find((a) => a.label === decision.account);
+      if (acct) {
+        await switchTo(acct, 'startup');
+      }
+      return;
+    }
+    case 'loop-guard':
+      void vscode.window.showWarningMessage(
+        `Tried to switch to ${decision.account} for this project, but the setting did not stick. Another extension or a settings sync may be resetting claudeCode.environmentVariables.`
+      );
+      return;
+    case 'ask': {
+      const choice = await askWhichAccount({ allowDisable: true });
+      if (choice) {
+        await handleAskChoice(choice);
+      }
+      return;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- onboarding
+
+async function openWalkthrough(): Promise<void> {
+  await vscode.commands.executeCommand(
+    'workbench.action.openWalkthrough',
+    `${context.extension.id}#claudeAccounts.setup`,
+    false
+  );
+}
+
+/** Returns true when this is the first run and the welcome message was queued. */
+function maybeShowWelcome(): boolean {
+  if (context.globalState.get<boolean>(KEY_ONBOARDING_DONE)) {
+    return false;
+  }
+  void context.globalState.update(KEY_ONBOARDING_DONE, true);
+  void (async () => {
+    const sym = checkFileSymlinks();
+    const warn =
+      sym.required && !sym.ok
+        ? ' Windows Developer Mode is off right now, which blocks file links between accounts.'
+        : '';
+    const pick = await vscode.window.showInformationMessage(
+      `Claude Account Switcher is ready. Set it up now? It takes about two minutes.${warn}`,
+      'Start setup',
+      'Later'
+    );
+    if (pick === 'Start setup') {
+      await openWalkthrough();
+    }
+  })();
+  return true;
+}
+
+// ---------------------------------------------------------------- commands
+
+async function cmdSwitch(): Promise<void> {
+  const list = accounts();
+  if (!list.length) {
+    void vscode.window.showWarningMessage('No accounts configured. Add some under claudeAccounts.accounts.');
+    return;
+  }
+  const active = activeAccount(list);
+  const items = list.map((a) => ({
+    label: `${a === active ? '$(check) ' : ''}${a.label}`,
+    description: readEmail(accountDir(a)),
+    detail: accountDir(a) || 'Default folder (~/.claude)',
+    account: a,
+  }));
+  const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Switch Claude Code account' });
+  if (picked) {
+    await switchTo(picked.account, 'manual');
+  }
+}
+
+async function cmdAskNow(): Promise<void> {
+  if (!projectKey()) {
+    void vscode.window.showInformationMessage('Open a folder or workspace first.');
+    return;
+  }
+  const choice = await askWhichAccount({ allowDisable: false });
+  if (choice) {
+    await handleAskChoice(choice);
+  }
+}
+
+async function cmdProjectSettings(): Promise<void> {
+  const key = projectKey();
+  if (!key) {
+    void vscode.window.showInformationMessage('Open a folder or workspace first.');
+    return;
+  }
+  const saved = store.get(key);
+  type Item = vscode.QuickPickItem & { run?: () => Promise<void> };
+  const items: Item[] = accounts().map((a) => ({
+    label: `$(pin) Always use ${a.label} here`,
+    description: saved?.mode === 'account' && saved.account === a.label ? 'current' : '',
+    run: async () => {
+      await store.set(key, { mode: 'account', account: a.label });
+      refreshStatus();
+      await switchTo(a, 'startup');
+    },
+  }));
+  items.push({
+    label: '$(circle-slash) Never ask in this project',
+    description: saved?.mode === 'skip' ? 'current' : '',
+    run: async () => {
+      await store.set(key, { mode: 'skip' });
+      refreshStatus();
+    },
+  });
+  if (saved) {
+    items.push({
+      label: '$(trash) Forget the saved choice',
+      description: 'Ask again next time this project opens',
+      run: async () => {
+        await store.clear(key);
+        refreshStatus();
+      },
+    });
+  }
+  const picked = await vscode.window.showQuickPick(items, {
+    title: `Saved account for ${projectName()}`,
+    placeHolder: describeChoice(saved),
+  });
+  await picked?.run?.();
+}
+
+async function cmdConfigureStartup(): Promise<void> {
+  const current = startupMode();
+  const picked = await vscode.window.showQuickPick(
+    [
+      {
+        label: 'Ask me when a project has no saved account',
+        description: current === 'ask' ? 'current' : '',
+        value: 'ask' as const,
+      },
+      {
+        label: 'Never ask at startup',
+        description: current === 'never' ? 'current' : '',
+        detail: 'Projects with a saved account still switch automatically.',
+        value: 'never' as const,
+      },
+    ],
+    { title: 'Startup prompt' }
+  );
+  if (picked) {
+    await ownConfig().update('startupPrompt', picked.value, vscode.ConfigurationTarget.Global);
+  }
+}
+
+async function cmdConfigureScope(): Promise<void> {
+  const current = settingsScope();
+  const picked = await vscode.window.showQuickPick(
+    [
+      {
+        label: 'Global (shared by all windows)',
+        description: current === 'global' ? 'current' : '',
+        detail: 'Simple. Two windows share one account, so use one account at a time.',
+        value: 'global' as const,
+      },
+      {
+        label: 'Per project (workspace setting)',
+        description: current === 'workspace' ? 'current' : '',
+        detail: 'Each project carries its own account, so two windows can use different accounts at once. Writes .vscode/settings.json.',
+        value: 'workspace' as const,
+      },
+    ],
+    { title: 'Where should the account be stored?' }
+  );
+  if (!picked || picked.value === current) {
+    return;
+  }
+  await ownConfig().update('settingsScope', picked.value, vscode.ConfigurationTarget.Global);
+  const active = activeAccount(accounts());
+  if (active) {
+    await switchTo(active, 'manual'); // re-applies the active account at the new scope
+  }
+}
+
+async function cmdLinkShared(): Promise<void> {
+  const list = accounts().filter((a) => a.configDir);
+  if (!list.length) {
+    void vscode.window.showInformationMessage(
+      'Add a second account with its own folder under claudeAccounts.accounts first.'
+    );
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    list.map((a) => ({ label: a.label, detail: accountDir(a), account: a })),
+    { placeHolder: 'Link shared folders into which account?' }
+  );
+  if (!picked) {
+    return;
+  }
+  const sym = checkFileSymlinks();
+  if (sym.required && !sym.ok) {
+    const choice = await vscode.window.showWarningMessage(
+      'Windows Developer Mode is off, so CLAUDE.md and settings.json cannot be linked. Folders will still link.',
+      'Open Developer Settings',
+      'Continue'
+    );
+    if (choice === 'Open Developer Settings') {
+      await cmdOpenDevSettings();
+      return;
+    }
+    if (choice !== 'Continue') {
+      return;
+    }
+  }
+  const main = mainDir();
+  const target = accountDir(picked.account);
+  const items = sharedItems();
+  const ok = await vscode.window.showWarningMessage(
+    `Link ${items.join(', ')} in ${target} to ${main}? Existing copies in the account folder are renamed to .bak, never deleted. Close other Claude Code sessions first.`,
+    { modal: true },
+    'Link'
+  );
+  if (ok !== 'Link') {
+    return;
+  }
+  const results = linkShared(main, target, items);
+  out.info(`Link results for ${picked.account.label}:`);
+  for (const r of results) {
+    out.info(`  ${r.status.padEnd(7)} ${r.item}  ${r.detail}`);
+  }
+  const errors = results.filter((r) => r.status === 'error');
+  if (errors.length) {
+    out.show(true);
+    void vscode.window.showErrorMessage(`${errors.length} item(s) could not be linked. See the output panel.`);
+  } else {
+    void vscode.window.showInformationMessage(`Linked shared folders for ${picked.account.label}.`);
+  }
+}
+
+async function cmdOpenTerminal(): Promise<void> {
+  const list = accounts();
+  const picked = await vscode.window.showQuickPick(
+    list.map((a) => ({ label: a.label, detail: accountDir(a) || 'Default folder (~/.claude)', account: a })),
+    { placeHolder: 'Open a terminal signed in as which account?' }
+  );
+  if (!picked) {
+    return;
+  }
+  const dir = accountDir(picked.account);
+  const term = vscode.window.createTerminal({
+    name: `Claude (${picked.account.label})`,
+    env: { [ENV_NAME]: dir || null },
+  });
+  term.show();
+  term.sendText('claude', true);
+}
+
+async function cmdCheckSymlinks(): Promise<void> {
+  const r = checkFileSymlinks();
+  if (!r.required) {
+    void vscode.window.showInformationMessage('File links work on this system. Developer Mode is not needed.');
+  } else if (r.ok) {
+    void vscode.window.showInformationMessage('Windows Developer Mode is on. File links work.');
+  } else {
+    const pick = await vscode.window.showWarningMessage(
+      `Windows is blocking file links (${r.detail ?? 'unknown error'}). Turn on Developer Mode, then restart VS Code and check again.`,
+      'Open Developer Settings'
+    );
+    if (pick) {
+      await cmdOpenDevSettings();
+    }
+  }
+}
+
+async function cmdOpenDevSettings(): Promise<void> {
+  if (process.platform !== 'win32') {
+    void vscode.window.showInformationMessage('Developer Mode is a Windows setting. Nothing to do on this system.');
+    return;
+  }
+  await vscode.env.openExternal(vscode.Uri.parse('ms-settings:developers'));
+}
+
+async function cmdOpenSettings(): Promise<void> {
+  await vscode.commands.executeCommand('workbench.action.openSettings', SELF);
+}
+
+// ---------------------------------------------------------------- lifecycle
+
+export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
+  context = ctx;
+  store = new ProjectStore(ctx.globalState);
+  out = vscode.window.createOutputChannel('Claude Account Switcher', { log: true });
+  statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusItem.command = 'claudeAccounts.switch';
+
+  const reg = (id: string, fn: () => Promise<void>): vscode.Disposable =>
+    vscode.commands.registerCommand(id, async () => {
+      try {
+        await fn();
+      } catch (err) {
+        out.error(`${id} failed: ${String(err)}`);
+        void vscode.window.showErrorMessage(`Claude Accounts: ${String((err as Error).message ?? err)}`);
+      }
+    });
+
+  ctx.subscriptions.push(
+    out,
+    statusItem,
+    reg('claudeAccounts.switch', cmdSwitch),
+    reg('claudeAccounts.askNow', cmdAskNow),
+    reg('claudeAccounts.projectSettings', cmdProjectSettings),
+    reg('claudeAccounts.configureStartup', cmdConfigureStartup),
+    reg('claudeAccounts.configureScope', cmdConfigureScope),
+    reg('claudeAccounts.linkShared', cmdLinkShared),
+    reg('claudeAccounts.openTerminal', cmdOpenTerminal),
+    reg('claudeAccounts.checkSymlinks', cmdCheckSymlinks),
+    reg('claudeAccounts.openDevSettings', cmdOpenDevSettings),
+    reg('claudeAccounts.openSettings', cmdOpenSettings),
+    reg('claudeAccounts.openOnboarding', openWalkthrough),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration(`${CLAUDE}.${ENV_KEY}`) || e.affectsConfiguration(SELF)) {
+        refreshStatus();
+      }
+    })
+  );
+
+  refreshStatus();
+  const firstRun = maybeShowWelcome();
+  const ready = runStartup(firstRun).catch((err) => {
+    out.error(`Startup flow failed: ${String(err)}`);
+  });
+  return {
+    ready,
+    switchAccount: async (label: string) => {
+      const acct = accounts().find((a) => a.label === label);
+      return acct ? switchTo(acct, 'api') : 'failed';
+    },
+  };
+}
+
+export function deactivate(): void {
+  /* all resources are disposed through context.subscriptions */
+}
