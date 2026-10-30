@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.1
+
+- When the Claude Code extension refuses a workspace-level account setting, the extension now remembers the refusal for that Claude Code version, stops retrying and repeating the warning, and offers a one-click switch to global mode.
+- New walkthrough step and command, Two Windows, Two Accounts (Profiles Guide), explaining how to run two accounts in two windows with VS Code Profiles.
+- The reload prompt now says the Claude panel normally switches right away and a reload is only needed if it does not.
+- Picking per project mode on a version that already refused it warns up front.
+
 ## 1.1.0
 
 - New setting `claudeAccounts.settingsScope`: `global` (default) or `workspace`. Workspace mode stores the account per project so two windows can use two accounts at once, verifies the write, and falls back to global with a warning if the Claude Code extension refuses it.

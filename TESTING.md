@@ -26,8 +26,16 @@ Automated tests cannot open two real windows, so run this once on a Windows mach
 3. Window 2 (File > New Window): open project B, switch to Main, reload.
 4. In both windows start a new Claude conversation. Window 1 must show the Work account and window 2 the Main account. Check the email in each Claude panel.
 5. Check `.vscode/settings.json` in project A contains `CLAUDE_CONFIG_DIR`, and `git status` in project A does not list it.
-6. If step 4 shows the same account in both windows, or you saw a warning about workspace-level settings, your Claude Code version refuses workspace settings. Switch back to Global, or use VS Code Profiles. Note the Claude Code extension version for a bug report.
+6. Expected on some versions: a warning saying the Claude Code extension does not accept a workspace-level account setting. The account is then set globally and both windows change together. Use section F instead.
+7. If step 4 shows the same account in both windows, or you saw a warning about workspace-level settings, your Claude Code version refuses workspace settings. Switch back to Global, or use VS Code Profiles. Note the Claude Code extension version for a bug report.
 
 ## E. Shared data
 1. In window 1 (Work) start a conversation in project A and let Claude save a memory note.
 2. Switch the window to Main, reopen project A. Expect the same history in `/resume` and the same project memory.
+
+## F. Two windows with VS Code Profiles
+1. Gear icon > Profiles > Create Profile, name it Work, copy from the default profile.
+2. Keep `claudeAccounts.settingsScope` on Global. Sign in to both accounts once with **Open Terminal as Account**.
+3. Window 1 on the default profile: switch to Main. Window 2 on the Work profile (use Profiles > Switch Profile, then open another folder): switch to Work.
+4. Switch again in window 2. Window 1 must keep Main. Check the email in each Claude panel.
+5. Close and reopen both folders. Each should reopen on its own profile and account.

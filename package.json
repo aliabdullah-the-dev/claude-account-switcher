@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "ali-abdullah",
   "author": {
     "name": "Ali Abdullah"
@@ -91,6 +91,11 @@
         "command": "claudeAccounts.openOnboarding",
         "title": "Open Setup Walkthrough",
         "category": "Claude Accounts"
+      },
+      {
+        "command": "claudeAccounts.openProfileGuide",
+        "title": "Two Windows, Two Accounts (Profiles Guide)",
+        "category": "Claude Accounts"
       }
     ],
     "configuration": {
@@ -155,7 +160,7 @@
             "Store the account in each project's .vscode/settings.json, so two windows can use different accounts at the same time."
           ],
           "default": "global",
-          "markdownDescription": "Where the selected account is stored. `workspace` is what lets two projects open in two windows use two accounts at once. If your Claude Code extension refuses workspace-level settings, the extension falls back to `global` and tells you."
+          "markdownDescription": "Where the selected account is stored. `workspace` stores it per project, which only works if your Claude Code extension accepts workspace-level `claudeCode.environmentVariables`. Many versions refuse it. When refused, the extension falls back to `global`, remembers the refusal for that Claude Code version, and tells you once. To run two windows on two accounts, use VS Code Profiles with `global` (see the walkthrough)."
         },
         "claudeAccounts.excludeFromGit": {
           "type": "boolean",
@@ -246,12 +251,23 @@
           {
             "id": "scope",
             "title": "Choose where the account is stored",
-            "description": "Global is simplest. Per project lets two windows use two accounts at the same time.\n[Choose where the account is stored](command:claudeAccounts.configureScope)",
+            "description": "Global is simplest. Per project needs a Claude Code version that accepts workspace-level settings, and many do not.\n[Choose where the account is stored](command:claudeAccounts.configureScope)",
             "media": {
               "markdown": "media/walkthrough/scope.md"
             },
             "completionEvents": [
               "onCommand:claudeAccounts.configureScope"
+            ]
+          },
+          {
+            "id": "profiles",
+            "title": "Two windows, two accounts (optional)",
+            "description": "If per project storage is refused, use one VS Code Profile per account. Each profile has its own user settings, so a switch only affects windows on that profile.\n[Create a profile](command:workbench.profiles.actions.createProfile)",
+            "media": {
+              "markdown": "media/walkthrough/profiles.md"
+            },
+            "completionEvents": [
+              "onStepSelected"
             ]
           },
           {

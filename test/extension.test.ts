@@ -22,6 +22,9 @@ interface World {
   wsSettings: Record<string, Record<string, unknown>>;
   rejectWorkspaceUpdate: boolean;
   dropWorkspaceUpdate: boolean;
+  workspaceAttempts: number;
+  claudeVersion: string;
+  warningAnswers: Array<(msg: string, buttons: string[]) => string | undefined>;
   executed: Array<[string, ...unknown[]]>;
   quickPickAnswers: Array<(items: Any[]) => Any>;
   messageAnswers: Array<(msg: string, buttons: string[]) => string | undefined>;
@@ -62,7 +65,7 @@ function buildVscode(w: World): Any {
     QuickPickItemKind: { Separator: -1, Default: 0 },
     Uri: { parse: (s: string) => ({ toString: () => s }) },
     env: { openExternal: async () => true },
-    extensions: { getExtension: () => ({}) },
+    extensions: { getExtension: () => ({ packageJSON: { version: w.claudeVersion } }) },
     window: {
       createOutputChannel: () => logChannel,
       createStatusBarItem: () => statusItem,
@@ -79,9 +82,10 @@ function buildVscode(w: World): Any {
         const answer = w.messageAnswers.shift();
         return answer ? answer(msg, btns) : undefined;
       },
-      showWarningMessage: async (msg: string) => {
+      showWarningMessage: async (msg: string, ...buttons: Any[]) => {
         w.warnings.push(msg);
-        return undefined;
+        const answer = w.warningAnswers.shift();
+        return answer ? answer(msg, buttons.filter((b) => typeof b === 'string')) : undefined;
       },
       showErrorMessage: async (msg: string) => {
         w.warnings.push(`ERROR ${msg}`);
@@ -113,6 +117,7 @@ function buildVscode(w: World): Any {
           update: async (k: string, v: unknown, target?: number) => {
             const full = `${section}.${k}`;
             if (target === 2) {
+              w.workspaceAttempts++;
               if (w.rejectWorkspaceUpdate) {
                 throw new Error('Unable to write to Workspace Settings because claudeCode.environmentVariables is a machine-scoped setting');
               }
@@ -181,6 +186,9 @@ function freshWorld(): World {
     wsSettings: {},
     rejectWorkspaceUpdate: false,
     dropWorkspaceUpdate: false,
+    workspaceAttempts: 0,
+    claudeVersion: '2.1.0',
+    warningAnswers: [],
     settings: {},
     globalState: { onboardingDone: true },
     workspaceStates: {},
@@ -434,7 +442,7 @@ test('falls back to the global setting, with a warning, when the workspace write
   const api = await openWindow();
   assert.equal(await api.switchAccount('Work'), 'changed');
   assert.equal(envValue(), WORK_DIR);
-  assert.ok(world.warnings.some((w) => /did not accept a workspace-level setting/.test(w)));
+  assert.ok(world.warnings.some((w) => /does not accept a workspace-level account setting/.test(w)));
 });
 
 test('falls back to the global setting when the workspace write is silently dropped', async () => {
@@ -443,7 +451,7 @@ test('falls back to the global setting when the workspace write is silently drop
   const api = await openWindow();
   await api.switchAccount('Work');
   assert.equal(envValue(), WORK_DIR);
-  assert.ok(world.warnings.some((w) => /did not accept a workspace-level setting/.test(w)));
+  assert.ok(world.warnings.some((w) => /does not accept a workspace-level account setting/.test(w)));
 });
 
 test('choosing workspace scope re-applies the active account at the new scope', async () => {
@@ -463,6 +471,68 @@ test('a project pinned to Work applies it at workspace scope on open', async () 
   await openWindow();
   assert.equal(wsEnv('file:///proj-a')?.[0].value, WORK_DIR);
   assert.equal(reloads(), 1);
+});
+
+test('a refusal is remembered per Claude Code version: no retry, no repeat notice, then one retry after an update', async () => {
+  noPrompt();
+  world.rejectWorkspaceUpdate = true;
+  const api = await openWindow();
+  await api.switchAccount('Work');
+  assert.equal(world.workspaceAttempts, 1);
+  assert.equal(world.warnings.filter((w) => /does not accept/.test(w)).length, 1);
+  assert.equal(world.globalState['workspaceRefusedFor'], '2.1.0');
+
+  await api.switchAccount('Main');
+  await api.switchAccount('Work');
+  assert.equal(world.workspaceAttempts, 1, 'no further workspace attempts on the same version');
+  assert.equal(world.warnings.filter((w) => /does not accept/.test(w)).length, 1, 'notice is not repeated');
+  assert.equal(envValue(), WORK_DIR, 'still switches, globally');
+
+  world.claudeVersion = '2.2.0'; // Claude Code was updated, so try again once
+  await api.switchAccount('Main');
+  await api.switchAccount('Work');
+  assert.equal(world.workspaceAttempts, 2);
+  assert.equal(world.warnings.filter((w) => /does not accept/.test(w)).length, 2);
+});
+
+test('the refusal notice can switch the setting to global mode', async () => {
+  noPrompt();
+  world.rejectWorkspaceUpdate = true;
+  world.warningAnswers.push((_m, buttons) => buttons.find((b) => /Switch to global mode/.test(b)));
+  const api = await openWindow();
+  await api.switchAccount('Work');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(world.settings['claudeAccounts.settingsScope'], 'global');
+});
+
+test('the refusal notice can open the profiles guide at its walkthrough step', async () => {
+  noPrompt();
+  world.rejectWorkspaceUpdate = true;
+  world.warningAnswers.push((_m, buttons) => buttons.find((b) => /Two windows, two accounts/.test(b)));
+  const api = await openWindow();
+  await api.switchAccount('Work');
+  await new Promise((r) => setTimeout(r, 10));
+  const opened = world.executed.find((e) => e[0] === 'workbench.action.openWalkthrough');
+  assert.ok(opened);
+  assert.deepEqual(opened[1], {
+    category: 'ali-abdullah.claude-account-switcher#claudeAccounts.setup',
+    step: 'ali-abdullah.claude-account-switcher#claudeAccounts.setup#profiles',
+  });
+});
+
+test('the profiles guide command opens the walkthrough step', async () => {
+  await openWindow();
+  await world.commands['claudeAccounts.openProfileGuide']();
+  assert.ok(world.executed.some((e) => e[0] === 'workbench.action.openWalkthrough'));
+});
+
+test('picking workspace scope on a version that already refused it warns up front', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.globalState['workspaceRefusedFor'] = '2.1.0';
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => i.value === 'workspace'));
+  await world.commands['claudeAccounts.configureScope']();
+  assert.ok(world.warnings.some((w) => /refused workspace-level settings earlier/.test(w)));
 });
 
 after(() => {

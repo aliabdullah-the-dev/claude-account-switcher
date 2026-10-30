@@ -28,6 +28,7 @@ const CLAUDE_EXTENSION_ID = 'anthropic.claude-code';
 const KEY_ONBOARDING_DONE = 'onboardingDone';
 const KEY_LAST_APPLY = 'lastApply';
 const KEY_ANSWERED_AT = 'answeredAt';
+const KEY_WORKSPACE_REFUSED = 'workspaceRefusedFor';
 const RECENT_MS = 20_000;
 const RELOAD_DELAY_MS = 600;
 
@@ -201,18 +202,57 @@ async function writeWorkspace(dir: string): Promise<boolean> {
   return true;
 }
 
-/** Writes CLAUDE_CONFIG_DIR at the scope the user chose, falling back to user level if workspace is refused. */
+function claudeExtensionVersion(): string {
+  const version = vscode.extensions.getExtension(CLAUDE_EXTENSION_ID)?.packageJSON?.version;
+  return typeof version === 'string' && version ? version : 'unknown';
+}
+
+async function openProfileGuide(): Promise<void> {
+  const walkthrough = `${context.extension.id}#claudeAccounts.setup`;
+  await vscode.commands.executeCommand(
+    'workbench.action.openWalkthrough',
+    { category: walkthrough, step: `${walkthrough}#profiles` },
+    false
+  );
+}
+
+/** Shown once per Claude Code version that refuses workspace-level settings. */
+async function showWorkspaceRefusedNotice(version: string): Promise<void> {
+  const useGlobal = 'Switch to global mode';
+  const guide = 'Two windows, two accounts';
+  const label = version === 'unknown' ? 'Your Claude Code extension' : `Claude Code ${version}`;
+  const pick = await vscode.window.showWarningMessage(
+    `${label} does not accept a workspace-level account setting, so the account was set globally and all windows share it. Switch to global mode to stop retrying, or see how to run two windows on two accounts with VS Code Profiles.`,
+    useGlobal,
+    guide
+  );
+  if (pick === useGlobal) {
+    await ownConfig().update('settingsScope', 'global', vscode.ConfigurationTarget.Global);
+  } else if (pick === guide) {
+    await openProfileGuide();
+  }
+}
+
+/**
+ * Writes CLAUDE_CONFIG_DIR at the scope the user chose. If the Claude Code extension refuses
+ * workspace-level settings, fall back to user level, remember the refusal for that Claude Code
+ * version so we do not retry or nag on every switch, and tell the user once.
+ */
 async function writeAccountSetting(acct: Account): Promise<boolean> {
   const dir = accountDir(acct);
   const hasFolder = !!vscode.workspace.workspaceFolders?.length;
   if (settingsScope() === 'workspace' && hasFolder) {
+    const version = claudeExtensionVersion();
+    if (context.globalState.get<string>(KEY_WORKSPACE_REFUSED) === version) {
+      out.info(`Skipping the workspace write: Claude Code ${version} refused it earlier. Using the global setting.`);
+      return writeGlobal(dir);
+    }
     try {
       return await writeWorkspace(dir);
     } catch (err) {
-      out.warn(`Workspace-level write failed, using the global setting instead: ${String(err)}`);
-      void vscode.window.showWarningMessage(
-        'Your Claude Code extension did not accept a workspace-level setting, so the account was set globally instead. Two windows will share it. Set claudeAccounts.settingsScope to "global" to stop seeing this.'
-      );
+      out.warn(`Workspace-level write failed on Claude Code ${version}, using the global setting instead: ${String(err)}`);
+      await context.globalState.update(KEY_WORKSPACE_REFUSED, version);
+      void showWorkspaceRefusedNotice(version);
       return writeGlobal(dir);
     }
   }
@@ -275,7 +315,7 @@ async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promi
     buttons.push(rememberLabel);
   }
   const pick = await vscode.window.showInformationMessage(
-    `Claude Code account set to ${acct.label}. Reload the window so the extension picks it up. If this account has not signed in yet, use "Open Terminal as Account" and run /login.`,
+    `Claude Code account set to ${acct.label}. The Claude panel normally switches right away. Reload the window if it does not. If this account has not signed in yet, use "Open Terminal as Account" and run /login.`,
     ...buttons
   );
   if (pick && pick === rememberLabel && key) {
@@ -571,7 +611,7 @@ async function cmdConfigureScope(): Promise<void> {
       {
         label: 'Per project (workspace setting)',
         description: current === 'workspace' ? 'current' : '',
-        detail: 'Each project carries its own account, so two windows can use different accounts at once. Writes .vscode/settings.json.',
+        detail: 'Each project carries its own account. Needs a Claude Code version that accepts workspace-level settings, and many do not. Falls back to global if refused.',
         value: 'workspace' as const,
       },
     ],
@@ -581,6 +621,12 @@ async function cmdConfigureScope(): Promise<void> {
     return;
   }
   await ownConfig().update('settingsScope', picked.value, vscode.ConfigurationTarget.Global);
+  if (picked.value === 'workspace' && context.globalState.get<string>(KEY_WORKSPACE_REFUSED) === claudeExtensionVersion()) {
+    void vscode.window.showWarningMessage(
+      'This Claude Code version refused workspace-level settings earlier, so the account will still be set globally until Claude Code is updated. For two windows on two accounts, use VS Code Profiles.',
+      'Two windows, two accounts'
+    ).then((pick) => (pick ? openProfileGuide() : undefined));
+  }
   const active = activeAccount(accounts());
   if (active) {
     await switchTo(active, 'manual'); // re-applies the active account at the new scope
@@ -722,6 +768,7 @@ export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
     reg('claudeAccounts.openDevSettings', cmdOpenDevSettings),
     reg('claudeAccounts.openSettings', cmdOpenSettings),
     reg('claudeAccounts.openOnboarding', openWalkthrough),
+    reg('claudeAccounts.openProfileGuide', openProfileGuide),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(`${CLAUDE}.${ENV_KEY}`) || e.affectsConfiguration(SELF)) {
         refreshStatus();

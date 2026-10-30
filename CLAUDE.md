@@ -31,3 +31,8 @@ Author: Ali Abdullah. Lets people use several Claude Code accounts in VS Code, a
 - Keep the reload loop guard in `decision.ts` and `extension.ts`.
 - Do not write em dashes in user-facing text or docs.
 - Keep `src/accounts.ts`, `linker.ts`, `projectStore.ts`, `decision.ts`, `devmode.ts` and `gitExclude.ts` free of any `vscode` import so they stay unit-testable.
+
+## Known facts
+- Observed on the owner's machine: the installed Claude Code extension refuses `claudeCode.environmentVariables` at workspace level. The extension falls back to global and remembers the refusal per Claude Code version (`workspaceRefusedFor` in globalState). Do not remove that memory, it prevents a warning on every switch.
+- The Claude panel reacts to a change of `claudeCode.environmentVariables` immediately, and shows its login screen if the target account folder has never signed in.
+- Two windows on two accounts is done with VS Code Profiles, since each profile has its own user settings.
