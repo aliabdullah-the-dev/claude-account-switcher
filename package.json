@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "publisher": "ali-abdullah",
   "author": {
     "name": "Ali Abdullah"
@@ -162,27 +162,43 @@
           "default": "global",
           "markdownDescription": "Where the selected account is stored. `workspace` stores it per project, which only works if your Claude Code extension accepts workspace-level `claudeCode.environmentVariables`. Many versions refuse it. When refused, the extension falls back to `global`, remembers the refusal for that Claude Code version, and tells you once. To run two windows on two accounts, use VS Code Profiles with `global` (see the walkthrough)."
         },
+        "claudeAccounts.reloadAfterSwitch": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "always",
+            "never"
+          ],
+          "enumDescriptions": [
+            "After a switch, show a notification with a Reload Window button, and mark the status bar until you reload.",
+            "Reload the window automatically after a switch. This interrupts a reply that is still streaming.",
+            "Never prompt. The status bar still shows a reload marker."
+          ],
+          "default": "ask",
+          "markdownDescription": "What to do after you switch accounts from the status bar. Claude chats that were already open keep the previous account until the window reloads, and report \"Not logged in\" if that account has no login. A new window never has this problem.",
+          "order": 4
+        },
         "claudeAccounts.excludeFromGit": {
           "type": "boolean",
-          "order": 4,
+          "order": 5,
           "default": true,
           "markdownDescription": "In `workspace` mode, when this extension creates `.vscode/settings.json`, add it to `.git/info/exclude` so it is never committed. Your `.gitignore` is not touched."
         },
         "claudeAccounts.autoReload": {
           "type": "boolean",
-          "order": 5,
+          "order": 6,
           "default": true,
-          "markdownDescription": "When a project's saved account differs from the active one at startup, reload the window automatically so the Claude Code extension picks it up. Turn off to get a notification with a Reload button instead."
+          "markdownDescription": "At startup only: when a project's saved account differs from the active one, reload the window automatically. Turn off to get the `reloadAfterSwitch` behavior instead."
         },
         "claudeAccounts.showStatusBar": {
           "type": "boolean",
-          "order": 6,
+          "order": 7,
           "default": true,
           "description": "Show the account switcher in the status bar."
         },
         "claudeAccounts.sharedItems": {
           "type": "array",
-          "order": 7,
+          "order": 8,
           "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. Login files (`.credentials.json`, `.claude.json`) are never linked.",
           "default": [
             "projects",

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Correction: 1.1.1 said the Claude panel switches right away and a reload is only needed if it does not. Testing showed that chats already open keep the previous account until the window reloads, and report "Not logged in" if that account has no login. The prompt now says so.
+- New setting `claudeAccounts.reloadAfterSwitch`: `ask` (default), `always` or `never`.
+- The status bar shows a sync marker and a warning background after a switch until the window reloads, and the first item in the switch picker reloads the window.
+
 ## 1.1.1
 
 - When the Claude Code extension refuses a workspace-level account setting, the extension now remembers the refusal for that Claude Code version, stops retrying and repeating the warning, and offers a one-click switch to global mode.

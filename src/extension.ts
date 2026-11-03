@@ -46,6 +46,8 @@ let context: vscode.ExtensionContext;
 let store: ProjectStore;
 let statusItem: vscode.StatusBarItem;
 let out: vscode.LogOutputChannel;
+/** True after a switch that has not been followed by a window reload yet. */
+let reloadPending = false;
 
 export interface ExtensionApi {
   /** Resolves when the startup flow for this window has finished. */
@@ -66,6 +68,13 @@ function accounts(): Account[] {
 
 function startupMode(): StartupPromptMode {
   return ownConfig().get<string>('startupPrompt') === 'never' ? 'never' : 'ask';
+}
+
+export type ReloadMode = 'ask' | 'always' | 'never';
+
+function reloadMode(): ReloadMode {
+  const v = ownConfig().get<string>('reloadAfterSwitch');
+  return v === 'always' || v === 'never' ? v : 'ask';
 }
 
 export type SettingsScope = 'global' | 'workspace';
@@ -118,16 +127,19 @@ function refreshStatus(): void {
   const choice = key ? store.get(key) : undefined;
   const pinned = choice?.mode === 'account' ? ' $(pin)' : '';
 
+  const pending = reloadPending ? ' $(sync)' : '';
+  const pendingNote = reloadPending ? 'Reload the window so open Claude chats use this account.\n' : '';
   if (active) {
     const email = readEmail(accountDir(active));
-    statusItem.text = `$(account) Claude: ${active.label}${pinned}`;
+    statusItem.text = `$(account) Claude: ${active.label}${pinned}${pending}`;
     statusItem.tooltip =
-      `Claude Code account: ${active.label}${email ? ` (${email})` : ''}\n` +
+      `${pendingNote}Claude Code account: ${active.label}${email ? ` (${email})` : ''}\n` +
       `${describeChoice(choice)}\nClick to switch.`;
   } else {
-    statusItem.text = '$(account) Claude: custom';
-    statusItem.tooltip = `${ENV_NAME} is ${currentDir(effectiveEnv())}, which is not in claudeAccounts.accounts.\nClick to switch.`;
+    statusItem.text = `$(account) Claude: custom${pending}`;
+    statusItem.tooltip = `${pendingNote}${ENV_NAME} is ${currentDir(effectiveEnv())}, which is not in claudeAccounts.accounts.\nClick to switch.`;
   }
+  statusItem.backgroundColor = reloadPending ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
   statusItem.show();
 }
 
@@ -306,6 +318,25 @@ async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promi
     return 'changed';
   }
 
+  const mode = reloadMode();
+  if (mode === 'always') {
+    vscode.window.setStatusBarMessage(`Claude account: switching to ${acct.label}, reloading...`, RELOAD_DELAY_MS + 1000);
+    await new Promise((r) => setTimeout(r, RELOAD_DELAY_MS));
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+    return 'changed';
+  }
+
+  // Chats that were open keep the previous account until the window reloads, and report
+  // "Not logged in" if that account has no login. Make the pending reload hard to miss.
+  reloadPending = true;
+  refreshStatus();
+  if (mode === 'never') {
+    void vscode.window.showInformationMessage(
+      `Claude Code account set to ${acct.label}. Open Claude chats keep the previous account until you reload the window.`
+    );
+    return 'changed';
+  }
+
   const key = projectKey();
   const saved = key ? store.get(key) : undefined;
   const buttons = ['Reload Window'];
@@ -315,7 +346,7 @@ async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promi
     buttons.push(rememberLabel);
   }
   const pick = await vscode.window.showInformationMessage(
-    `Claude Code account set to ${acct.label}. The Claude panel normally switches right away. Reload the window if it does not. If this account has not signed in yet, use "Open Terminal as Account" and run /login.`,
+    `Claude Code account set to ${acct.label}. Reload the window so open Claude chats use it. Until then they can report "Not logged in". If this account has not signed in yet, sign in from the Claude panel after the reload.`,
     ...buttons
   );
   if (pick && pick === rememberLabel && key) {
@@ -510,14 +541,27 @@ async function cmdSwitch(): Promise<void> {
     return;
   }
   const active = activeAccount(list);
-  const items = list.map((a) => ({
-    label: `${a === active ? '$(check) ' : ''}${a.label}`,
-    description: readEmail(accountDir(a)),
-    detail: accountDir(a) || 'Default folder (~/.claude)',
-    account: a,
-  }));
+  type SwitchItem = vscode.QuickPickItem & { account?: Account; reload?: boolean };
+  const items: SwitchItem[] = [];
+  if (reloadPending) {
+    items.push({
+      label: '$(sync) Reload window to apply the last switch',
+      description: 'Open Claude chats still use the previous account',
+      reload: true,
+    });
+  }
+  items.push(
+    ...list.map<SwitchItem>((a) => ({
+      label: `${a === active ? '$(check) ' : ''}${a.label}`,
+      description: readEmail(accountDir(a)),
+      detail: accountDir(a) || 'Default folder (~/.claude)',
+      account: a,
+    }))
+  );
   const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Switch Claude Code account' });
-  if (picked) {
+  if (picked?.reload) {
+    await vscode.commands.executeCommand('workbench.action.reloadWindow');
+  } else if (picked?.account) {
     await switchTo(picked.account, 'manual');
   }
 }
@@ -739,6 +783,7 @@ async function cmdOpenSettings(): Promise<void> {
 
 export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
   context = ctx;
+  reloadPending = false; // a fresh activation means a fresh window, so nothing is pending
   store = new ProjectStore(ctx.globalState);
   out = vscode.window.createOutputChannel('Claude Account Switcher', { log: true });
   statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);

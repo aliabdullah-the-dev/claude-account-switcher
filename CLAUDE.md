@@ -34,5 +34,5 @@ Author: Ali Abdullah. Lets people use several Claude Code accounts in VS Code, a
 
 ## Known facts
 - Observed on the owner's machine: the installed Claude Code extension refuses `claudeCode.environmentVariables` at workspace level. The extension falls back to global and remembers the refusal per Claude Code version (`workspaceRefusedFor` in globalState). Do not remove that memory, it prevents a warning on every switch.
-- The Claude panel reacts to a change of `claudeCode.environmentVariables` immediately, and shows its login screen if the target account folder has never signed in.
+- The Claude panel reacts to a change of `claudeCode.environmentVariables` immediately and shows its login screen if the target folder has never signed in. But chats that were already open keep the previous account until the window reloads, and report "Not logged in" if that account has no login. Observed by the owner. This is why `reloadAfterSwitch` exists, do not claim a reload is unnecessary.
 - Two windows on two accounts is done with VS Code Profiles, since each profile has its own user settings.

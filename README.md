@@ -44,7 +44,8 @@ Sign in to each account once first. Run **Claude Accounts: Two Windows, Two Acco
 | `claudeAccounts.startupPrompt` | `ask` | `ask` or `never`. Saved project choices always apply. |
 | `claudeAccounts.settingsScope` | `global` | `global` or `workspace`. Workspace lets two windows use two accounts at once. |
 | `claudeAccounts.excludeFromGit` | `true` | In workspace mode, add the created `.vscode/settings.json` to `.git/info/exclude`. |
-| `claudeAccounts.autoReload` | `true` | Reload automatically after a saved account is applied at startup. |
+| `claudeAccounts.reloadAfterSwitch` | `ask` | After a status bar switch: `ask` (notification with a Reload button), `always` (reload automatically, which interrupts a streaming reply) or `never`. The status bar marks a pending reload in every mode. |
+| `claudeAccounts.autoReload` | `true` | At startup only: reload automatically after a saved account is applied. |
 | `claudeAccounts.showStatusBar` | `true` | Show the status bar item. |
 | `claudeAccounts.sharedItems` | projects, commands, skills, agents, CLAUDE.md, settings.json | What gets linked between accounts. |
 
@@ -60,7 +61,7 @@ Switching writes `CLAUDE_CONFIG_DIR` into your user-level `claudeCode.environmen
 
 - In global mode the setting is shared, so two windows cannot reliably use different accounts. Use per project mode for that.
 - Per project mode depends on the Claude Code extension accepting workspace-level settings. It was refused on at least one tested version. Run `npm run test:integration` or follow `TESTING.md` section D to check yours, or use VS Code Profiles as described above.
-- The Claude panel reacts to a switch right away on tested versions, so a window reload is usually not needed after switching.
+- After a switch, the Claude panel picks up the new account right away, but chats that were already open keep the previous account until the window reloads. If that account has no login, they report "Not logged in". The status bar shows a reload marker until you reload, and the `claudeAccounts.reloadAfterSwitch` setting chooses whether to be asked (default), reload automatically, or never be prompted.
 - A `CLAUDE_CONFIG_DIR` set in a workspace's `.vscode/settings.json` overrides this extension. You get a warning when that happens.
 - If another extension or settings sync keeps resetting `claudeCode.environmentVariables`, startup stops after one attempt and tells you, instead of reloading in a loop.
 - How fully the Claude Code extension honours `CLAUDE_CONFIG_DIR` depends on its version. Check the account shown in its sign-in panel after switching.

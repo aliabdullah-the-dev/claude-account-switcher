@@ -41,11 +41,13 @@ const defaults: Record<string, unknown> = {
   ],
   'claudeAccounts.startupPrompt': 'ask',
   'claudeAccounts.autoReload': true,
+  'claudeAccounts.reloadAfterSwitch': 'ask',
   'claudeAccounts.showStatusBar': true,
   'claudeAccounts.sharedItems': ['projects'],
 };
 
 let world: World;
+let lastStatusItem: Any;
 
 function memento(bag: Record<string, unknown>): Any {
   return {
@@ -57,18 +59,23 @@ function memento(bag: Record<string, unknown>): Any {
 }
 
 function buildVscode(w: World): Any {
-  const statusItem = { text: '', tooltip: '', command: '', show() {}, hide() {}, dispose() {} };
   const logChannel = { info() {}, warn() {}, error() {}, show() {}, dispose() {} };
   return {
     StatusBarAlignment: { Left: 1, Right: 2 },
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+    ThemeColor: class {
+      constructor(public id: string) {}
+    },
     QuickPickItemKind: { Separator: -1, Default: 0 },
     Uri: { parse: (s: string) => ({ toString: () => s }) },
     env: { openExternal: async () => true },
     extensions: { getExtension: () => ({ packageJSON: { version: w.claudeVersion } }) },
     window: {
       createOutputChannel: () => logChannel,
-      createStatusBarItem: () => statusItem,
+      createStatusBarItem: () => {
+        lastStatusItem = { text: '', tooltip: '', command: '', backgroundColor: undefined, show() {}, hide() {}, dispose() {} };
+        return lastStatusItem;
+      },
       createTerminal: () => ({ show() {}, sendText() {} }),
       setStatusBarMessage: () => ({ dispose() {} }),
       showQuickPick: async (items: Any[]) => {
@@ -533,6 +540,44 @@ test('picking workspace scope on a version that already refused it warns up fron
   world.quickPickAnswers.push((items) => items.find((i) => i.value === 'workspace'));
   await world.commands['claudeAccounts.configureScope']();
   assert.ok(world.warnings.some((w) => /refused workspace-level settings earlier/.test(w)));
+});
+
+test('reloadAfterSwitch=always reloads automatically after a manual switch', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeAccounts.reloadAfterSwitch'] = 'always';
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(envValue(), WORK_DIR);
+  assert.equal(reloads(), 1);
+});
+
+test('reloadAfterSwitch=never does not prompt but marks the status bar and offers a reload in the picker', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeAccounts.reloadAfterSwitch'] = 'never';
+  await openWindow();
+  assert.ok(!/\$\(sync\)/.test(lastStatusItem.text), 'no marker before a switch');
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(reloads(), 0);
+  assert.match(lastStatusItem.text, /\$\(sync\)/);
+  assert.ok(lastStatusItem.backgroundColor, 'warning background while a reload is pending');
+  assert.ok(world.messages.some((m) => /keep the previous account until you reload/.test(m)));
+
+  world.quickPickAnswers.push((items) => items.find((i) => i.reload));
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(reloads(), 1, 'the first picker item reloads the window');
+});
+
+test('the default asks, warns that open chats can report Not logged in, and marks the status bar', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  world.messageAnswers.push((_m, buttons) => buttons.find((b) => /Reload Window/.test(b)));
+  await world.commands['claudeAccounts.switch']();
+  assert.ok(world.messages.some((m) => /Not logged in/.test(m)));
+  assert.equal(reloads(), 1);
+  assert.match(lastStatusItem.text, /\$\(sync\)/);
 });
 
 after(() => {

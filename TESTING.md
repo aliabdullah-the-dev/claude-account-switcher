@@ -8,6 +8,11 @@ Automated tests cannot open two real windows, so run this once on a Windows mach
 3. Close other Claude Code sessions. Run **Link Shared Folders to an Account**, pick Work. Expect no errors in the output panel.
 4. Run **Open Terminal as Account**, pick Work, run `/login`, finish sign in. Close the terminal.
 
+## B0. Reload behavior
+1. Start a chat on Main and send a message. Switch to Work from the status bar without reloading and send another message in the same chat. Expected: it can report "Not logged in" or keep the old account. The status bar shows a sync marker.
+2. Click the status bar item. The first entry reloads the window. After the reload the same chat must use the new account.
+3. Set `claudeAccounts.reloadAfterSwitch` to `always` and repeat. The window should reload by itself.
+
 ## B. Global mode (default)
 1. Click the status bar item, pick Work, click Reload Window. Expect "Claude: Work" and the Work email in the Claude panel.
 2. Pick Main. Expect Main again after reload.
