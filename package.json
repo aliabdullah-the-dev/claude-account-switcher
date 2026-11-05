@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "ali-abdullah",
   "author": {
     "name": "Ali Abdullah"
@@ -243,25 +243,26 @@
             ]
           },
           {
+            "id": "login",
+            "title": "Sign in to your other account",
+            "description": "Switch to the other account from the status bar, then sign in from the Claude panel. Do this before linking, and do not start a chat in that account yet.\n[Switch account](command:claudeAccounts.switch)\n[Or sign in from a terminal](command:claudeAccounts.openTerminal)",
+            "media": {
+              "markdown": "media/walkthrough/login.md"
+            },
+            "completionEvents": [
+              "onCommand:claudeAccounts.switch",
+              "onCommand:claudeAccounts.openTerminal"
+            ]
+          },
+          {
             "id": "link",
             "title": "Link shared folders",
-            "description": "Point your second account at the same history, project memory and customizations as your main one.\n[Link shared folders](command:claudeAccounts.linkShared)",
+            "description": "Now that the account works, point it at the same history, project memory and customizations as your main one. Reload the window first so no open chat is using the new account.\n[Link shared folders](command:claudeAccounts.linkShared)",
             "media": {
               "markdown": "media/walkthrough/link.md"
             },
             "completionEvents": [
               "onCommand:claudeAccounts.linkShared"
-            ]
-          },
-          {
-            "id": "login",
-            "title": "Sign in to your other account",
-            "description": "Open a terminal for that account and run /login once.\n[Open terminal as account](command:claudeAccounts.openTerminal)",
-            "media": {
-              "markdown": "media/walkthrough/login.md"
-            },
-            "completionEvents": [
-              "onCommand:claudeAccounts.openTerminal"
             ]
           },
           {

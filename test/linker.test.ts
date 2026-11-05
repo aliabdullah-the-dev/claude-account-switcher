@@ -72,3 +72,45 @@ test('main to main is a no-op and unsafe item names are rejected', () => {
     done();
   }
 });
+
+test('a blocked rename reports that the item is in use and changes nothing', () => {
+  const { main, work, done } = setup();
+  const realFs = require('fs'); // eslint-disable-line @typescript-eslint/no-var-requires
+  const realRename = realFs.renameSync;
+  try {
+    fs.mkdirSync(path.join(work, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(work, 'projects', 'live.txt'), 'in use');
+    realFs.renameSync = () => {
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    };
+    const res = linkShared(main, work, ['projects']);
+    assert.equal(res[0].status, 'error');
+    assert.match(res[0].detail, /something is using it/);
+    assert.doesNotMatch(res[0].detail, /Developer Mode/);
+    assert.ok(fs.existsSync(path.join(work, 'projects', 'live.txt')));
+  } finally {
+    realFs.renameSync = realRename;
+    done();
+  }
+});
+
+test('a failed link puts the original file back', () => {
+  const { main, work, done } = setup();
+  const realFs = require('fs'); // eslint-disable-line @typescript-eslint/no-var-requires
+  const realSymlink = realFs.symlinkSync;
+  try {
+    fs.mkdirSync(work, { recursive: true });
+    fs.writeFileSync(path.join(work, 'CLAUDE.md'), 'mine');
+    realFs.symlinkSync = () => {
+      throw Object.assign(new Error('nope'), { code: 'EPERM' });
+    };
+    const res = linkShared(main, work, ['CLAUDE.md']);
+    assert.equal(res[0].status, 'error');
+    assert.match(res[0].detail, /Developer Mode/);
+    assert.equal(fs.readFileSync(path.join(work, 'CLAUDE.md'), 'utf8'), 'mine', 'original restored');
+    assert.ok(!fs.existsSync(path.join(work, 'CLAUDE.md.bak')));
+  } finally {
+    realFs.symlinkSync = realSymlink;
+    done();
+  }
+});

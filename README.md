@@ -32,8 +32,8 @@ Sign in to each account once first. Run **Claude Accounts: Two Windows, Two Acco
 
 1. Install the extension and accept the setup offer on first run, which opens a walkthrough (reopen it any time with **Claude Accounts: Open Setup Walkthrough**).
 2. On Windows, turn on Developer Mode (Settings > System > For developers). Without it, `CLAUDE.md` and `settings.json` cannot be linked. Folders link without it.
-3. Close other Claude Code sessions and run **Link Shared Folders to an Account**.
-4. Run **Open Terminal as Account**, pick the other account and use `/login` once.
+3. Switch to the other account from the status bar and sign in from the Claude panel (or use **Open Terminal as Account** and `/login`). Do not start a chat yet.
+4. Reload the window, then run **Link Shared Folders to an Account**.
 5. Pick how startup should behave with **Configure Startup Prompt**.
 
 ## Settings

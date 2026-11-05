@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1
+
+- The setup walkthrough now signs in before linking, so nothing shared is touched until the new account works.
+- Linking no longer blames Developer Mode when a folder is in use. It reports which item is in use and changes nothing.
+- If creating a link fails after an existing copy was moved aside, the original is put back.
+
 ## 1.2.0
 
 - Correction: 1.1.1 said the Claude panel switches right away and a reload is only needed if it does not. Testing showed that chats already open keep the previous account until the window reloads, and report "Not logged in" if that account has no login. The prompt now says so.

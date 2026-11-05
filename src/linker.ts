@@ -99,10 +99,33 @@ export function linkShared(mainPath: string, targetPath: string, items: readonly
         results.push({ item, status: 'ok', detail: 'Already linked.' });
         continue;
       }
+
+      let backup: string | undefined;
       if (exists(dst)) {
-        fs.renameSync(dst, freeBackupName(dst));
+        backup = freeBackupName(dst);
+        try {
+          fs.renameSync(dst, backup);
+        } catch {
+          results.push({
+            item,
+            status: 'error',
+            detail: `Could not move the existing ${item} aside because something is using it. Reload the window or close open Claude chats for this account, then run this again. Nothing was changed.`,
+          });
+          continue;
+        }
       }
-      fs.symlinkSync(src, dst, isDir ? 'junction' : 'file');
+      try {
+        fs.symlinkSync(src, dst, isDir ? 'junction' : 'file');
+      } catch (err) {
+        if (backup) {
+          try {
+            fs.renameSync(backup, dst); // put the original back so a failure changes nothing
+          } catch {
+            /* nothing more we can do, the backup is still on disk */
+          }
+        }
+        throw err;
+      }
       results.push({ item, status: 'linked', detail: src });
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
@@ -110,8 +133,8 @@ export function linkShared(mainPath: string, targetPath: string, items: readonly
         item,
         status: 'error',
         detail:
-          code === 'EPERM'
-            ? 'Windows blocked the file link. Turn on Developer Mode (Settings > System > For developers) and run this again.'
+          code === 'EPERM' && !DIR_ITEMS.has(item) && !!path.extname(item)
+            ? 'Windows blocked the file link. Turn on Developer Mode (Settings > System > For developers) and run this again. The original file was left in place.'
             : String((err as Error).message ?? err),
       });
     }

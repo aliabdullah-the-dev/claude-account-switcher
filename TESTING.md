@@ -5,8 +5,8 @@ Automated tests cannot open two real windows, so run this once on a Windows mach
 ## A. Setup
 1. Windows Settings > System > For developers: Developer Mode on.
 2. Run **Claude Accounts: Check Windows Developer Mode**. Expect a message that file links work.
-3. Close other Claude Code sessions. Run **Link Shared Folders to an Account**, pick Work. Expect no errors in the output panel.
-4. Run **Open Terminal as Account**, pick Work, run `/login`, finish sign in. Close the terminal.
+3. Switch to Work from the status bar, sign in from the Claude panel (or run **Open Terminal as Account** and use `/login`). Do not start a chat yet.
+4. Reload the window, then run **Link Shared Folders to an Account** and pick Work. Expect no errors in the output panel.
 
 ## B0. Reload behavior
 1. Start a chat on Main and send a message. Switch to Work from the status bar without reloading and send another message in the same chat. Expected: it can report "Not logged in" or keep the old account. The status bar shows a sync marker.
