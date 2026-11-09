@@ -27,6 +27,7 @@ interface World {
   warningAnswers: Array<(msg: string, buttons: string[]) => string | undefined>;
   executed: Array<[string, ...unknown[]]>;
   quickPickAnswers: Array<(items: Any[]) => Any>;
+  inputAnswers: Array<(opts: Any) => string | undefined>;
   messageAnswers: Array<(msg: string, buttons: string[]) => string | undefined>;
   quickPickCalls: number;
   messages: string[];
@@ -82,6 +83,11 @@ function buildVscode(w: World): Any {
         w.quickPickCalls++;
         const answer = w.quickPickAnswers.shift();
         return answer ? answer(items) : undefined;
+      },
+      showInputBox: async (opts: Any) => {
+        const answer = w.inputAnswers.shift();
+        const v = answer ? answer(opts) : undefined;
+        return v !== undefined && opts.validateInput && opts.validateInput(v) ? undefined : v;
       },
       showInformationMessage: async (msg: string, ...buttons: Any[]) => {
         w.messages.push(msg);
@@ -202,6 +208,7 @@ function freshWorld(): World {
     project: { key: 'file:///proj-a', name: 'proj-a', fsPath: tempProject() },
     executed: [],
     quickPickAnswers: [],
+    inputAnswers: [],
     messageAnswers: [],
     quickPickCalls: 0,
     messages: [],
@@ -578,6 +585,73 @@ test('the default asks, warns that open chats can report Not logged in, and mark
   assert.ok(world.messages.some((m) => /Not logged in/.test(m)));
   assert.equal(reloads(), 1);
   assert.match(lastStatusItem.text, /\$\(sync\)/);
+});
+
+test('Add Account saves the account, creates its folder and offers setup', async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cas-acct-')), 'client');
+  tempDirs.push(path.dirname(dir));
+  await openWindow();
+  world.inputAnswers.push(() => 'Client', () => dir);
+  await world.commands['claudeAccounts.addAccount']();
+  const saved = world.settings['claudeAccounts.accounts'] as Any[];
+  assert.equal(saved.length, 3);
+  assert.deepEqual(saved[2], { label: 'Client', configDir: dir });
+  assert.ok(fs.existsSync(dir));
+  assert.equal(reloads(), 0, 'no reload until setup is started');
+  assert.equal(world.globalState['pendingAccountSetup'], undefined);
+});
+
+test('Add Account rejects a duplicate name and the main folder', async () => {
+  await openWindow();
+  world.inputAnswers.push(() => 'work');
+  await world.commands['claudeAccounts.addAccount']();
+  assert.equal(world.settings['claudeAccounts.accounts'], undefined, 'duplicate name cancels the wizard');
+  world.inputAnswers.push(() => 'Fresh', () => path.join(os.homedir(), '.claude'));
+  await world.commands['claudeAccounts.addAccount']();
+  assert.equal(world.settings['claudeAccounts.accounts'], undefined, 'main folder is refused');
+});
+
+test('Add Account Start setup switches, waits for sign in, then reloads with a pending marker', async () => {
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cas-acct-')), 'client');
+  tempDirs.push(path.dirname(dir));
+  await openWindow();
+  world.inputAnswers.push(() => 'Client', () => dir);
+  world.messageAnswers.push((_m, b) => b.find((x) => /Start setup/.test(x)), (_m, b) => b.find((x) => /Continue/.test(x)));
+  await world.commands['claudeAccounts.addAccount']();
+  assert.equal(envValue(), dir, 'switched to the new account');
+  assert.equal(reloads(), 1);
+  const pending = world.globalState['pendingAccountSetup'] as Any;
+  assert.equal(pending.label, 'Client');
+});
+
+test('after the reload the wizard offers to link and links the shared folders', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-acct-'));
+  tempDirs.push(base);
+  const dir = path.join(base, 'client');
+  fs.mkdirSync(dir);
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Client', configDir: dir },
+  ];
+  world.globalState['pendingAccountSetup'] = { label: 'Client', ts: Date.now() };
+  world.messageAnswers.push((_m, b) => b.find((x) => /Link now/.test(x)));
+  await openWindow();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(world.globalState['pendingAccountSetup'], undefined, 'marker cleared');
+  assert.ok(world.messages.some((m) => /Finish setting up "Client"/.test(m)));
+  assert.equal(world.quickPickCalls, 0, 'startup ask is skipped right after setup');
+  assert.ok(world.messages.some((m) => /Linked shared folders for Client/.test(m)));
+});
+
+test('a stale setup marker is ignored', async () => {
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Client', configDir: path.join(os.tmpdir(), 'cas-none') },
+  ];
+  world.globalState['pendingAccountSetup'] = { label: 'Client', ts: Date.now() - 48 * 3600 * 1000 };
+  await openWindow();
+  assert.equal(world.globalState['pendingAccountSetup'], undefined);
+  assert.ok(!world.messages.some((m) => /Finish setting up/.test(m)));
 });
 
 after(() => {

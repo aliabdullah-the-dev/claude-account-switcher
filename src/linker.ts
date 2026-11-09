@@ -4,7 +4,7 @@ import { sameDir } from './accounts';
 
 /** Login files must never be shared between accounts. */
 const NEVER_SHARE = new Set(['.credentials.json', '.claude.json']);
-const DIR_ITEMS = new Set(['projects', 'commands', 'skills', 'agents', 'plugins', 'plans', 'ide']);
+const DIR_ITEMS = new Set(['projects', 'commands', 'skills', 'agents', 'plugins', 'plans', 'ide', 'file-history']);
 
 export type LinkStatus = 'linked' | 'ok' | 'skipped' | 'error';
 

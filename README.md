@@ -36,6 +36,22 @@ Sign in to each account once first. Run **Claude Accounts: Two Windows, Two Acco
 4. Reload the window, then run **Link Shared Folders to an Account**.
 5. Pick how startup should behave with **Configure Startup Prompt**.
 
+## Adding an account
+
+Run **Claude Accounts: Add Account**. The wizard names the account, creates its folder, switches to it so the Claude panel shows the login screen, waits while you sign in, reloads the window once, and then links the shared folders. You can stop at any step and run **Link Shared Folders to an Account** later.
+
+## What is shared and what is not
+
+| Item | Shared | Why |
+| --- | --- | --- |
+| `projects` | Yes | Chat transcripts and auto memory per project |
+| `file-history` | Yes | Rewind snapshots, keyed by session so nothing collides |
+| `plugins` | Yes | Installed plugin files. The enabled list lives in the shared `settings.json` |
+| `commands`, `skills`, `agents` | Yes | Your customizations |
+| `CLAUDE.md`, `settings.json` | Yes | Instructions and preferences (file links need Windows Developer Mode) |
+| `.credentials.json`, `.claude.json` | Never | Login and per-account state |
+| `backups`, `cache`, `telemetry`, `state`, `sessions`, `.last-cleanup` | No | Account or install specific, safe to leave separate |
+
 ## Settings
 
 | Setting | Default | What it does |
@@ -47,7 +63,7 @@ Sign in to each account once first. Run **Claude Accounts: Two Windows, Two Acco
 | `claudeAccounts.reloadAfterSwitch` | `ask` | After a status bar switch: `ask` (notification with a Reload button), `always` (reload automatically, which interrupts a streaming reply) or `never`. The status bar marks a pending reload in every mode. |
 | `claudeAccounts.autoReload` | `true` | At startup only: reload automatically after a saved account is applied. |
 | `claudeAccounts.showStatusBar` | `true` | Show the status bar item. |
-| `claudeAccounts.sharedItems` | projects, commands, skills, agents, CLAUDE.md, settings.json | What gets linked between accounts. |
+| `claudeAccounts.sharedItems` | projects, file-history, plugins, commands, skills, agents, CLAUDE.md, settings.json | What gets linked between accounts. |
 
 ## Commands
 

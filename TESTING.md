@@ -44,3 +44,12 @@ Automated tests cannot open two real windows, so run this once on a Windows mach
 3. Window 1 on the default profile: switch to Main. Window 2 on the Work profile (use Profiles > Switch Profile, then open another folder): switch to Work.
 4. Switch again in window 2. Window 1 must keep Main. Check the email in each Claude panel.
 5. Close and reopen both folders. Each should reopen on its own profile and account.
+
+## G. Add Account wizard
+
+1. Run Claude Accounts: Add Account. Try a name that already exists and the main folder. Both should be refused.
+2. Add a new account with a new folder. The folder is created and the status bar picker lists it.
+3. Choose Start setup. The Claude panel shows the login screen. Sign in with a private browser window, then click Continue.
+4. The window reloads. A message offers to link shared folders. Choose Link now.
+5. Check the new folder: projects, file-history and plugins are junctions, CLAUDE.md and settings.json are symlinks.
+6. Open an old chat in the new account. It should be visible.

@@ -12,6 +12,9 @@ import {
   readEmail,
   sameDir,
   sanitizeAccounts,
+  slugify,
+  validateConfigDir,
+  validateLabel,
   ENV_NAME,
 } from './accounts';
 import { decideStartup, StartupPromptMode } from './decision';
@@ -29,6 +32,8 @@ const KEY_ONBOARDING_DONE = 'onboardingDone';
 const KEY_LAST_APPLY = 'lastApply';
 const KEY_ANSWERED_AT = 'answeredAt';
 const KEY_WORKSPACE_REFUSED = 'workspaceRefusedFor';
+const KEY_PENDING_SETUP = 'pendingAccountSetup';
+const PENDING_SETUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RECENT_MS = 20_000;
 const RELOAD_DELAY_MS = 600;
 
@@ -681,7 +686,7 @@ async function cmdLinkShared(): Promise<void> {
   const list = accounts().filter((a) => a.configDir);
   if (!list.length) {
     void vscode.window.showInformationMessage(
-      'Add a second account with its own folder under claudeAccounts.accounts first.'
+      'Add a second account first with "Claude Accounts: Add Account".'
     );
     return;
   }
@@ -689,9 +694,13 @@ async function cmdLinkShared(): Promise<void> {
     list.map((a) => ({ label: a.label, detail: accountDir(a), account: a })),
     { placeHolder: 'Link shared folders into which account?' }
   );
-  if (!picked) {
-    return;
+  if (picked) {
+    await linkAccount(picked.account, { confirm: true });
   }
+}
+
+/** Links the shared items of one account to the main folder. `confirm` asks before changing anything. */
+async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<void> {
   const sym = checkFileSymlinks();
   if (sym.required && !sym.ok) {
     const choice = await vscode.window.showWarningMessage(
@@ -708,18 +717,20 @@ async function cmdLinkShared(): Promise<void> {
     }
   }
   const main = mainDir();
-  const target = accountDir(picked.account);
+  const target = accountDir(acct);
   const items = sharedItems();
-  const ok = await vscode.window.showWarningMessage(
-    `Link ${items.join(', ')} in ${target} to ${main}? Existing copies in the account folder are renamed to .bak, never deleted. Close other Claude Code sessions first.`,
-    { modal: true },
-    'Link'
-  );
-  if (ok !== 'Link') {
-    return;
+  if (opts.confirm) {
+    const ok = await vscode.window.showWarningMessage(
+      `Link ${items.join(', ')} in ${target} to ${main}? Existing copies in the account folder are renamed to .bak, never deleted. Close other Claude Code sessions first.`,
+      { modal: true },
+      'Link'
+    );
+    if (ok !== 'Link') {
+      return;
+    }
   }
   const results = linkShared(main, target, items);
-  out.info(`Link results for ${picked.account.label}:`);
+  out.info(`Link results for ${acct.label}:`);
   for (const r of results) {
     out.info(`  ${r.status.padEnd(7)} ${r.item}  ${r.detail}`);
   }
@@ -728,8 +739,95 @@ async function cmdLinkShared(): Promise<void> {
     out.show(true);
     void vscode.window.showErrorMessage(`${errors.length} item(s) could not be linked. See the output panel.`);
   } else {
-    void vscode.window.showInformationMessage(`Linked shared folders for ${picked.account.label}.`);
+    void vscode.window.showInformationMessage(`Linked shared folders for ${acct.label}.`);
   }
+}
+
+// ---------------------------------------------------------------- add account wizard
+
+/**
+ * Add Account: name, folder, save to settings, then switch and sign in. The window reloads once
+ * and the wizard resumes after the reload to link the shared folders.
+ */
+async function cmdAddAccount(): Promise<void> {
+  const existing = accounts();
+  const label = await vscode.window.showInputBox({
+    title: 'Add Claude account (1 of 2)',
+    prompt: 'A name for this account. It is shown in the status bar.',
+    placeHolder: 'Client',
+    ignoreFocusOut: true,
+    validateInput: (v) => validateLabel(v, existing),
+  });
+  if (label === undefined) {
+    return;
+  }
+  const dirInput = await vscode.window.showInputBox({
+    title: 'Add Claude account (2 of 2)',
+    prompt: 'A new folder for this account\'s login and data. It must not be used by another account.',
+    value: `\${home}/.claude-${slugify(label)}`,
+    ignoreFocusOut: true,
+    validateInput: (v) => validateConfigDir(v, existing),
+  });
+  if (dirInput === undefined) {
+    return;
+  }
+  const acct: Account = { label: label.trim(), configDir: dirInput.trim() };
+  await ownConfig().update('accounts', [...existing, acct], vscode.ConfigurationTarget.Global);
+  fs.mkdirSync(accountDir(acct), { recursive: true });
+  out.info(`Added account ${acct.label} at ${accountDir(acct)}.`);
+  refreshStatus();
+
+  const start = await vscode.window.showInformationMessage(
+    `Added "${acct.label}". Next: switch to it and sign in. The window reloads once, then you are offered to link the shared folders.`,
+    'Start setup',
+    'Later'
+  );
+  if (start === 'Start setup') {
+    await beginAccountSetup(acct);
+  }
+}
+
+async function beginAccountSetup(acct: Account): Promise<void> {
+  if ((await switchTo(acct, 'api')) === 'failed') {
+    return;
+  }
+  const go = await vscode.window.showInformationMessage(
+    `Sign in to "${acct.label}". The Claude panel should now show its login screen. Click Claude.ai Subscription and sign in with the right account. If your browser is signed in to a different Claude account, use a private window. Do not start a chat. When the panel shows the right email, click Continue. The window then reloads.`,
+    { modal: true },
+    'Continue'
+  );
+  if (go !== 'Continue') {
+    void vscode.window.showInformationMessage(
+      `Setup paused. "${acct.label}" is selected. Run "Claude Accounts: Link Shared Folders to an Account" when you are ready.`
+    );
+    return;
+  }
+  await context.globalState.update(KEY_PENDING_SETUP, { label: acct.label, ts: Date.now() });
+  await vscode.commands.executeCommand('workbench.action.reloadWindow');
+}
+
+/** After the reload that ends the sign in step, offer to link the shared folders. Returns true if it asked. */
+function maybeResumeAccountSetup(): boolean {
+  const pending = context.globalState.get<{ label?: string; ts?: number }>(KEY_PENDING_SETUP);
+  if (!pending) {
+    return false;
+  }
+  void context.globalState.update(KEY_PENDING_SETUP, undefined);
+  const acct = accounts().find((a) => a.label === pending.label);
+  if (!acct || !acct.configDir || Date.now() - (pending.ts ?? 0) > PENDING_SETUP_MAX_AGE_MS) {
+    return false;
+  }
+  void (async () => {
+    const pick = await vscode.window.showInformationMessage(
+      `Finish setting up "${acct.label}": link the shared folders so it sees the same history, project memory and settings as your main account?`,
+      'Link now',
+      'Skip'
+    );
+    if (pick === 'Link now') {
+      await linkAccount(acct, { confirm: false });
+    }
+  })();
+  return true;
 }
 
 async function cmdOpenTerminal(): Promise<void> {
@@ -814,6 +912,7 @@ export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
     reg('claudeAccounts.openSettings', cmdOpenSettings),
     reg('claudeAccounts.openOnboarding', openWalkthrough),
     reg('claudeAccounts.openProfileGuide', openProfileGuide),
+    reg('claudeAccounts.addAccount', cmdAddAccount),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(`${CLAUDE}.${ENV_KEY}`) || e.affectsConfiguration(SELF)) {
         refreshStatus();
@@ -823,7 +922,8 @@ export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
 
   refreshStatus();
   const firstRun = maybeShowWelcome();
-  const ready = runStartup(firstRun).catch((err) => {
+  const resumedSetup = maybeResumeAccountSetup();
+  const ready = runStartup(firstRun || resumedSetup).catch((err) => {
     out.error(`Startup flow failed: ${String(err)}`);
   });
   return {

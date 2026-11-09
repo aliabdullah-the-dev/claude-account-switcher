@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { applyAccount, currentDir, expand, findActive, readEmail, sanitizeAccounts } from '../src/accounts';
+import { slugify, validateConfigDir, validateLabel, applyAccount, currentDir, expand, findActive, readEmail, sanitizeAccounts } from '../src/accounts';
 
 test('applyAccount keeps other variables and swaps ours', () => {
   const env = [
@@ -78,4 +78,28 @@ test('readEmail reads oauthAccount and fails quietly', () => {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('validateLabel', () => {
+  const ex = [{ label: 'Main', configDir: '' }];
+  assert.ok(validateLabel('', ex));
+  assert.ok(validateLabel('  ', ex));
+  assert.ok(validateLabel('main', ex), 'case-insensitive duplicate');
+  assert.ok(validateLabel('x'.repeat(41), ex));
+  assert.equal(validateLabel('Client', ex), undefined);
+});
+
+test('validateConfigDir', () => {
+  const home = path.join(os.tmpdir(), 'cas-home');
+  const ex = [{ label: 'Work', configDir: '${home}/.claude-work' }];
+  assert.ok(validateConfigDir('', ex, home));
+  assert.ok(validateConfigDir('relative/dir', ex, home));
+  assert.ok(validateConfigDir('${home}/.claude', ex, home), 'main folder');
+  assert.ok(validateConfigDir(path.join(home, '.claude-work'), ex, home), 'already used');
+  assert.equal(validateConfigDir('${home}/.claude-client', ex, home), undefined);
+});
+
+test('slugify', () => {
+  assert.equal(slugify('Client A'), 'client-a');
+  assert.equal(slugify('  !!  '), 'account');
 });

@@ -115,3 +115,54 @@ export function sanitizeAccounts(raw: unknown): Account[] {
   }
   return out;
 }
+
+/** Returns an error message, or undefined when the label is acceptable. */
+export function validateLabel(value: string, existing: readonly Account[]): string | undefined {
+  const label = value.trim();
+  if (!label) {
+    return 'Enter a name.';
+  }
+  if (label.length > 40) {
+    return 'Keep the name under 40 characters.';
+  }
+  if (existing.some((a) => a.label.toLowerCase() === label.toLowerCase())) {
+    return 'An account with this name already exists.';
+  }
+  return undefined;
+}
+
+/** Returns an error message, or undefined when the folder is acceptable for a new account. */
+export function validateConfigDir(
+  value: string,
+  existing: readonly Account[],
+  home: string = os.homedir()
+): string | undefined {
+  const raw = value.trim();
+  if (!raw) {
+    return 'Enter a folder.';
+  }
+  if (raw.includes('\0')) {
+    return 'The folder contains an invalid character.';
+  }
+  const dir = expand(raw, home);
+  if (!path.isAbsolute(dir)) {
+    return 'Use a full path, for example ${home}/.claude-client.';
+  }
+  if (sameDir(dir, mainDir(home))) {
+    return 'That is the main Claude folder. Each account needs its own folder.';
+  }
+  if (existing.some((a) => a.configDir && sameDir(expand(a.configDir, home), dir))) {
+    return 'Another account already uses this folder. Each account needs its own folder.';
+  }
+  return undefined;
+}
+
+/** Turns a label into a safe folder suffix, for example "Client A" becomes "client-a". */
+export function slugify(label: string): string {
+  const slug = label
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'account';
+}

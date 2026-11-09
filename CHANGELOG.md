@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- New command **Claude Accounts: Add Account**. It asks for a name and a new folder, saves the account, creates the folder, switches to it, guides you through signing in, reloads once, then offers to link the shared folders. The startup question is skipped right after setup.
+- Default shared items now also include `file-history` (rewind snapshots) and `plugins` (installed plugin files). Run Link Shared Folders again on existing accounts to pick them up. Existing real folders are renamed to `.bak`, never deleted.
+- Folders that stay separate on purpose: `backups`, `cache`, `telemetry`, `state`, `sessions`, `.claude.json`, `.last-cleanup` and `.credentials.json`.
+- New walkthrough step for adding more accounts.
+
 ## 1.2.1
 
 - The setup walkthrough now signs in before linking, so nothing shared is touched until the new account works.
