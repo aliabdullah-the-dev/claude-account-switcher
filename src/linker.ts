@@ -4,7 +4,38 @@ import { sameDir } from './accounts';
 
 /** Login files must never be shared between accounts. */
 const NEVER_SHARE = new Set(['.credentials.json', '.claude.json']);
-const DIR_ITEMS = new Set(['projects', 'commands', 'skills', 'agents', 'plugins', 'plans', 'ide', 'file-history']);
+const DIR_ITEMS = new Set([
+  'projects',
+  'commands',
+  'skills',
+  'agents',
+  'plugins',
+  'plans',
+  'ide',
+  'file-history',
+  'rules',
+  'output-styles',
+  'workflows',
+  'themes',
+  'agent-memory',
+  'hooks',
+  'scripts',
+  'tasks',
+  'paste-cache',
+]);
+
+/** File items that are created empty in the main folder when missing. Other files are skipped until they exist. */
+const CREATE_IF_MISSING = new Set(['settings.json', 'CLAUDE.md']);
+
+/** Items that need an explicit yes before linking, with the reason shown to the person. */
+export const ITEM_CAVEATS: Readonly<Record<string, string>> = {
+  'history.jsonl':
+    'Prompt history is a single file link. Windows needs Developer Mode for it, and a cleanup that rewrites the file (such as claude purge) can replace the link with a normal file. Run Link Shared Folders again if that happens.',
+  'paste-cache':
+    'Only useful together with history.jsonl, because recalled prompts point to it.',
+  plugins:
+    'Plugins synced from your claude.ai account download into this folder. With it shared, the accounts can overwrite each other\'s synced plugins. Check /plugin in both accounts afterwards.',
+};
 
 export type LinkStatus = 'linked' | 'ok' | 'skipped' | 'error';
 
@@ -91,8 +122,11 @@ export function linkShared(mainPath: string, targetPath: string, items: readonly
       if (!exists(src)) {
         if (isDir) {
           fs.mkdirSync(src, { recursive: true });
-        } else {
+        } else if (CREATE_IF_MISSING.has(item)) {
           fs.writeFileSync(src, item.endsWith('.json') ? '{}' : '');
+        } else {
+          results.push({ item, status: 'skipped', detail: 'Not in the main folder yet. Run this again after Claude Code creates it.' });
+          continue;
         }
       }
       if (isLink(dst) && pointsTo(dst, src)) {

@@ -114,3 +114,23 @@ test('a failed link puts the original file back', () => {
     done();
   }
 });
+
+test('optional files are skipped until they exist, new folders are created and linked', () => {
+  const main = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-lk-'));
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-lk-'));
+  try {
+    const r = linkShared(main, target, ['history.jsonl', 'keybindings.json', 'rules', 'agent-memory']);
+    const by = Object.fromEntries(r.map((x) => [x.item, x.status]));
+    assert.equal(by['history.jsonl'], 'skipped');
+    assert.equal(by['keybindings.json'], 'skipped');
+    assert.ok(!fs.existsSync(path.join(main, 'keybindings.json')), 'no invalid empty keybindings file is created');
+    assert.equal(by['rules'], 'linked');
+    assert.equal(by['agent-memory'], 'linked');
+    fs.writeFileSync(path.join(main, 'history.jsonl'), '{"a":1}\n');
+    const again = linkShared(main, target, ['history.jsonl']);
+    assert.ok(['linked', 'error'].includes(again[0].status));
+  } finally {
+    fs.rmSync(main, { recursive: true, force: true });
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});

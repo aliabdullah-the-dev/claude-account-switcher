@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "publisher": "ali-abdullah",
   "author": {
     "name": "Ali Abdullah"
@@ -204,16 +204,28 @@
         "claudeAccounts.sharedItems": {
           "type": "array",
           "order": 8,
-          "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. `projects` holds transcripts and auto memory, `file-history` holds the file snapshots used to rewind, and `plugins` holds installed plugin files (the list of enabled plugins lives in the shared `settings.json`). Login files (`.credentials.json`, `.claude.json`) are never linked. Run Link Shared Folders again after changing this.",
+          "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. `plugins`, `history.jsonl` and `paste-cache` have caveats, so linking asks you to confirm them each time. Login files (`.credentials.json`, `.claude.json`) are never linked. Run Link Shared Folders again after changing this.",
           "default": [
             "projects",
             "file-history",
-            "plugins",
             "commands",
             "skills",
             "agents",
+            "rules",
+            "output-styles",
+            "workflows",
+            "themes",
+            "agent-memory",
+            "hooks",
+            "scripts",
+            "plans",
+            "tasks",
             "CLAUDE.md",
-            "settings.json"
+            "settings.json",
+            "keybindings.json",
+            "plugins",
+            "history.jsonl",
+            "paste-cache"
           ],
           "items": {
             "type": "string"

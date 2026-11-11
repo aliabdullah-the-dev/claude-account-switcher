@@ -20,7 +20,7 @@ import {
 import { decideStartup, StartupPromptMode } from './decision';
 import { checkFileSymlinks } from './devmode';
 import { excludeFromGit } from './gitExclude';
-import { linkShared } from './linker';
+import { ITEM_CAVEATS, linkShared } from './linker';
 import { ProjectChoice, ProjectStore } from './projectStore';
 
 const SELF = 'claudeAccounts';
@@ -718,7 +718,29 @@ async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<v
   }
   const main = mainDir();
   const target = accountDir(acct);
-  const items = sharedItems();
+  let items = sharedItems();
+  const caveatItems = items.filter((i) => i in ITEM_CAVEATS);
+  if (caveatItems.length) {
+    const chosen = await vscode.window.showQuickPick(
+      caveatItems.map((i) => ({
+        label: i,
+        description: i === 'history.jsonl' || i === 'paste-cache' ? 'not ticked by default' : '',
+        detail: ITEM_CAVEATS[i],
+        picked: i === 'plugins',
+      })),
+      {
+        canPickMany: true,
+        title: `Confirm items with caveats for ${acct.label}`,
+        placeHolder: 'Tick the ones to link. Unticked items are left alone. Press Escape to cancel linking.',
+        ignoreFocusOut: true,
+      }
+    );
+    if (!chosen) {
+      return;
+    }
+    const keep = new Set(chosen.map((c) => c.label));
+    items = items.filter((i) => !(i in ITEM_CAVEATS) || keep.has(i));
+  }
   if (opts.confirm) {
     const ok = await vscode.window.showWarningMessage(
       `Link ${items.join(', ')} in ${target} to ${main}? Existing copies in the account folder are renamed to .bak, never deleted. Close other Claude Code sessions first.`,

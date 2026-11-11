@@ -10,6 +10,11 @@ const Module = require('module');
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+// Never touch the real home folder: point HOME at a throwaway directory before anything reads it.
+const FAKE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-home-'));
+process.env.HOME = FAKE_HOME;
+process.env.USERPROFILE = FAKE_HOME;
+
 const WORK_DIR = path.normalize(path.join(os.homedir(), '.claude-work'));
 const WALKTHROUGH_ID = 'ali-abdullah.claude-account-switcher#claudeAccounts.setup';
 
@@ -654,7 +659,51 @@ test('a stale setup marker is ignored', async () => {
   assert.ok(!world.messages.some((m) => /Finish setting up/.test(m)));
 });
 
+test('items with caveats need confirmation, and history.jsonl is only linked when ticked', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-cav-'));
+  tempDirs.push(base);
+  const dir = path.join(base, 'client');
+  fs.mkdirSync(dir);
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Client', configDir: dir },
+  ];
+  world.settings['claudeAccounts.sharedItems'] = ['plugins', 'history.jsonl', 'paste-cache'];
+  await openWindow();
+  let seen: Any[] = [];
+  world.quickPickAnswers.push((items) => items.find((i) => i.label === 'Client'));
+  world.quickPickAnswers.push((items) => {
+    seen = items;
+    return items.filter((i) => i.picked); // default ticks only plugins
+  });
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Link'));
+  await world.commands['claudeAccounts.linkShared']();
+  assert.deepEqual(seen.map((i) => i.label), ['plugins', 'history.jsonl', 'paste-cache']);
+  assert.ok(seen.find((i) => i.label === 'history.jsonl').detail.length > 20, 'caveat text is shown');
+  assert.ok(fs.lstatSync(path.join(dir, 'plugins')).isSymbolicLink(), 'plugins linked');
+  assert.ok(!fs.existsSync(path.join(dir, 'history.jsonl')), 'history not linked unless ticked');
+  assert.ok(!fs.existsSync(path.join(dir, 'paste-cache')));
+});
+
+test('escaping the caveat picker cancels linking', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-cav-'));
+  tempDirs.push(base);
+  const dir = path.join(base, 'client');
+  fs.mkdirSync(dir);
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Client', configDir: dir },
+  ];
+  world.settings['claudeAccounts.sharedItems'] = ['plugins'];
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => i.label === 'Client'));
+  world.quickPickAnswers.push(() => undefined);
+  await world.commands['claudeAccounts.linkShared']();
+  assert.ok(!fs.existsSync(path.join(dir, 'plugins')));
+});
+
 after(() => {
+  fs.rmSync(FAKE_HOME, { recursive: true, force: true });
   for (const d of tempDirs) {
     fs.rmSync(d, { recursive: true, force: true });
   }

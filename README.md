@@ -46,11 +46,18 @@ Run **Claude Accounts: Add Account**. The wizard names the account, creates its 
 | --- | --- | --- |
 | `projects` | Yes | Chat transcripts and auto memory per project |
 | `file-history` | Yes | Rewind snapshots, keyed by session so nothing collides |
-| `plugins` | Yes | Installed plugin files. The enabled list lives in the shared `settings.json` |
-| `commands`, `skills`, `agents` | Yes | Your customizations |
-| `CLAUDE.md`, `settings.json` | Yes | Instructions and preferences (file links need Windows Developer Mode) |
-| `.credentials.json`, `.claude.json` | Never | Login and per-account state |
-| `backups`, `cache`, `telemetry`, `state`, `sessions`, `.last-cleanup` | No | Account or install specific, safe to leave separate |
+| `commands`, `skills`, `agents`, `rules`, `output-styles`, `workflows`, `themes` | Yes | Your customizations |
+| `agent-memory` | Yes | Persistent memory for subagents |
+| `hooks`, `scripts` | Yes | Files the shared `settings.json` hooks may call |
+| `plans`, `tasks` | Yes | Plan files and task lists |
+| `CLAUDE.md`, `settings.json`, `keybindings.json` | Yes | Instructions, preferences and shortcuts (file links need Windows Developer Mode) |
+| `plugins` | Confirmed | Plugins synced from your claude.ai account download here, so accounts can overwrite each other's synced plugins |
+| `history.jsonl` | Confirmed, off by default | One file link. Needs Developer Mode, and a cleanup that rewrites the file can replace the link. Run Link Shared Folders again if that happens |
+| `paste-cache` | Confirmed, off by default | Only useful together with `history.jsonl` |
+| `.credentials.json`, `.claude.json` | Never | Login, MCP servers added at user scope, and per-project trust |
+| `stats-cache.json`, `sessions`, `jobs`, `daemon`, `ide`, `backups`, `cache`, `telemetry`, `state`, `.last-cleanup` | No | Account or running-process specific |
+
+Things linking cannot share: connectors (they follow the claude.ai login) and MCP servers added with `claude mcp add` at user scope (they live in `.claude.json`). Add those again in each account, or put them in a project `.mcp.json`.
 
 ## Settings
 
@@ -63,7 +70,7 @@ Run **Claude Accounts: Add Account**. The wizard names the account, creates its 
 | `claudeAccounts.reloadAfterSwitch` | `ask` | After a status bar switch: `ask` (notification with a Reload button), `always` (reload automatically, which interrupts a streaming reply) or `never`. The status bar marks a pending reload in every mode. |
 | `claudeAccounts.autoReload` | `true` | At startup only: reload automatically after a saved account is applied. |
 | `claudeAccounts.showStatusBar` | `true` | Show the status bar item. |
-| `claudeAccounts.sharedItems` | projects, file-history, plugins, commands, skills, agents, CLAUDE.md, settings.json | What gets linked between accounts. |
+| `claudeAccounts.sharedItems` | projects, file-history, commands, skills, agents, rules, output-styles, workflows, themes, agent-memory, hooks, scripts, plans, tasks, CLAUDE.md, settings.json, keybindings.json, plugins, history.jsonl, paste-cache | What gets linked between accounts. |
 
 ## Commands
 

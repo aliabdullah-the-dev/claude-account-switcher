@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1
+
+- Default shared items now cover everything the Claude Code docs list as user config or state that is safe to share: `rules`, `output-styles`, `workflows`, `themes`, `agent-memory`, `hooks`, `scripts`, `plans`, `tasks`, `keybindings.json`, plus `history.jsonl` and `paste-cache`.
+- Items with caveats (`plugins`, `history.jsonl`, `paste-cache`) are confirmed in a tick list each time you link, with the reason shown. `history.jsonl` and `paste-cache` start unticked. Escape cancels linking.
+- Optional files such as `history.jsonl` and `keybindings.json` are skipped until they exist in the main folder, instead of being created empty (an empty keybindings file is not valid).
+- Tests now run against a throwaway home folder.
+
 ## 1.3.0
 
 - New command **Claude Accounts: Add Account**. It asks for a name and a new folder, saves the account, creates the folder, switches to it, guides you through signing in, reloads once, then offers to link the shared folders. The startup question is skipped right after setup.
