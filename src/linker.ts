@@ -34,7 +34,7 @@ export const ITEM_CAVEATS: Readonly<Record<string, string>> = {
   'paste-cache':
     'Only useful together with history.jsonl, because recalled prompts point to it.',
   plugins:
-    'Plugins synced from your claude.ai account download into this folder. With it shared, the accounts can overwrite each other\'s synced plugins. Check /plugin in both accounts afterwards.',
+    'Linking makes Work use the main plugins folder, and the existing Work plugins folder is renamed to plugins.bak. Plugins marked @synced (for example cowork-plugin-management@synced) come from your claude.ai account and are downloaded for each login, so sharing gains nothing and the accounts can overwrite each other. Leave this unticked unless you installed plugins by hand and want them in both accounts.',
 };
 
 export type LinkStatus = 'linked' | 'ok' | 'skipped' | 'error';

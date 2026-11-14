@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.2
+
+- `plugins` is no longer ticked by default in the caveat list. Nothing with a caveat is ticked until you tick it.
+- The plugins note now explains what linking does to the existing Work folder (renamed to `plugins.bak`), and that plugins marked `@synced` come from your claude.ai account and gain nothing from sharing.
+
 ## 1.3.1
 
 - Default shared items now cover everything the Claude Code docs list as user config or state that is safe to share: `rules`, `output-styles`, `workflows`, `themes`, `agent-memory`, `hooks`, `scripts`, `plans`, `tasks`, `keybindings.json`, plus `history.jsonl` and `paste-cache`.

@@ -659,7 +659,7 @@ test('a stale setup marker is ignored', async () => {
   assert.ok(!world.messages.some((m) => /Finish setting up/.test(m)));
 });
 
-test('items with caveats need confirmation, and history.jsonl is only linked when ticked', async () => {
+test('items with caveats start unticked and are only linked when ticked', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-cav-'));
   tempDirs.push(base);
   const dir = path.join(base, 'client');
@@ -674,13 +674,15 @@ test('items with caveats need confirmation, and history.jsonl is only linked whe
   world.quickPickAnswers.push((items) => items.find((i) => i.label === 'Client'));
   world.quickPickAnswers.push((items) => {
     seen = items;
-    return items.filter((i) => i.picked); // default ticks only plugins
+    return items.filter((i) => i.picked); // nothing is ticked by default
   });
   world.warningAnswers.push((_m, b) => b.find((x) => x === 'Link'));
   await world.commands['claudeAccounts.linkShared']();
   assert.deepEqual(seen.map((i) => i.label), ['plugins', 'history.jsonl', 'paste-cache']);
   assert.ok(seen.find((i) => i.label === 'history.jsonl').detail.length > 20, 'caveat text is shown');
-  assert.ok(fs.lstatSync(path.join(dir, 'plugins')).isSymbolicLink(), 'plugins linked');
+  assert.ok(seen.every((i) => !i.picked), 'nothing ticked by default');
+  assert.ok(/synced/.test(seen.find((i) => i.label === 'plugins').detail), 'plugins text explains synced plugins');
+  assert.ok(!fs.existsSync(path.join(dir, 'plugins')), 'plugins not linked unless ticked');
   assert.ok(!fs.existsSync(path.join(dir, 'history.jsonl')), 'history not linked unless ticked');
   assert.ok(!fs.existsSync(path.join(dir, 'paste-cache')));
 });

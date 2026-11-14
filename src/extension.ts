@@ -724,14 +724,14 @@ async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<v
     const chosen = await vscode.window.showQuickPick(
       caveatItems.map((i) => ({
         label: i,
-        description: i === 'history.jsonl' || i === 'paste-cache' ? 'not ticked by default' : '',
+        description: 'not ticked by default',
         detail: ITEM_CAVEATS[i],
-        picked: i === 'plugins',
+        picked: false,
       })),
       {
         canPickMany: true,
         title: `Confirm items with caveats for ${acct.label}`,
-        placeHolder: 'Tick the ones to link. Unticked items are left alone. Press Escape to cancel linking.',
+        placeHolder: 'Nothing is ticked by default. Tick only what you want to share. Unticked items are left alone. Escape cancels linking.',
         ignoreFocusOut: true,
       }
     );

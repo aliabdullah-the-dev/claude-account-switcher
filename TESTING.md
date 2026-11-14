@@ -56,7 +56,7 @@ Automated tests cannot open two real windows, so run this once on a Windows mach
 
 ## H. Caveat confirmation
 
-1. Run Link Shared Folders to an Account for Work. A tick list shows plugins, history.jsonl and paste-cache, each with its reason. Only plugins is ticked.
+1. Run Link Shared Folders to an Account for Work. A tick list shows plugins, history.jsonl and paste-cache, each with its reason. Nothing is ticked.
 2. Confirm, then check Work: rules, output-styles, agent-memory and the other folders are junctions. history.jsonl is absent.
 3. Run it again, tick history.jsonl (Developer Mode on). Work\history.jsonl is now a symlink. Press the up arrow in a Work chat and see prompts typed in Main.
-4. Check /plugin in both accounts and confirm the plugin list looks right.
+4. Optional: tick plugins only if you installed plugins by hand. Plugins marked @synced come from your claude.ai login and need no sharing.

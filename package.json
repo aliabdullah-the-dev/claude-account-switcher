@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "publisher": "ali-abdullah",
   "author": {
     "name": "Ali Abdullah"
@@ -204,7 +204,7 @@
         "claudeAccounts.sharedItems": {
           "type": "array",
           "order": 8,
-          "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. `plugins`, `history.jsonl` and `paste-cache` have caveats, so linking asks you to confirm them each time. Login files (`.credentials.json`, `.claude.json`) are never linked. Run Link Shared Folders again after changing this.",
+          "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. `plugins`, `history.jsonl` and `paste-cache` have caveats: linking shows a tick list with the reason for each and nothing is ticked by default. Login files (`.credentials.json`, `.claude.json`) are never linked. Run Link Shared Folders again after changing this.",
           "default": [
             "projects",
             "file-history",
