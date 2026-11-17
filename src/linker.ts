@@ -30,7 +30,7 @@ const CREATE_IF_MISSING = new Set(['settings.json', 'CLAUDE.md']);
 /** Items that need an explicit yes before linking, with the reason shown to the person. */
 export const ITEM_CAVEATS: Readonly<Record<string, string>> = {
   'history.jsonl':
-    'Prompt history is a single file link. Windows needs Developer Mode for it, and a cleanup that rewrites the file (such as claude purge) can replace the link with a normal file. Run Link Shared Folders again if that happens.',
+    'Both accounts share one prompt history for up-arrow and Ctrl+R recall. Claude Code rewrites this file when you run claude purge, and that rewrite may replace the link with a normal file. If that happens the accounts quietly stop sharing history. Run Link Shared Folders again to fix it. Purging a project also removes its prompts for both accounts.',
   'paste-cache':
     'Only useful together with history.jsonl, because recalled prompts point to it.',
   plugins:

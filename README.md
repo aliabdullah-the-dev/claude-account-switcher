@@ -52,7 +52,7 @@ Run **Claude Accounts: Add Account**. The wizard names the account, creates its 
 | `plans`, `tasks` | Yes | Plan files and task lists |
 | `CLAUDE.md`, `settings.json`, `keybindings.json` | Yes | Instructions, preferences and shortcuts (file links need Windows Developer Mode) |
 | `plugins` | Confirmed, off by default | Plugins synced from your claude.ai account download here, so accounts can overwrite each other's synced plugins |
-| `history.jsonl` | Confirmed, off by default | One file link. Needs Developer Mode, and a cleanup that rewrites the file can replace the link. Run Link Shared Folders again if that happens |
+| `history.jsonl` | Confirmed, off by default | Shared prompt history. `claude purge` rewrites the file and may replace the link with a normal file. Run Link Shared Folders again if that happens |
 | `paste-cache` | Confirmed, off by default | Only useful together with `history.jsonl` |
 | `.credentials.json`, `.claude.json` | Never | Login, MCP servers added at user scope, and per-project trust |
 | `stats-cache.json`, `sessions`, `jobs`, `daemon`, `ide`, `backups`, `cache`, `telemetry`, `state`, `.last-cleanup` | No | Account or running-process specific |

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.3
+
+- Removed the "not ticked by default" label from the caveat list.
+- Clearer history.jsonl note: the only risk is that claude purge can rewrite the file and replace the link, and purging a project removes its prompts for both accounts.
+
 ## 1.3.2
 
 - `plugins` is no longer ticked by default in the caveat list. Nothing with a caveat is ticked until you tick it.

@@ -680,7 +680,7 @@ test('items with caveats start unticked and are only linked when ticked', async 
   await world.commands['claudeAccounts.linkShared']();
   assert.deepEqual(seen.map((i) => i.label), ['plugins', 'history.jsonl', 'paste-cache']);
   assert.ok(seen.find((i) => i.label === 'history.jsonl').detail.length > 20, 'caveat text is shown');
-  assert.ok(seen.every((i) => !i.picked), 'nothing ticked by default');
+  assert.ok(seen.every((i) => !i.picked), 'nothing is pre-ticked');
   assert.ok(/synced/.test(seen.find((i) => i.label === 'plugins').detail), 'plugins text explains synced plugins');
   assert.ok(!fs.existsSync(path.join(dir, 'plugins')), 'plugins not linked unless ticked');
   assert.ok(!fs.existsSync(path.join(dir, 'history.jsonl')), 'history not linked unless ticked');
