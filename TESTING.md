@@ -60,3 +60,11 @@ Automated tests cannot open two real windows, so run this once on a Windows mach
 2. Confirm, then check Work: rules, output-styles, agent-memory and the other folders are junctions. history.jsonl is absent.
 3. Run it again, tick history.jsonl (Developer Mode on). Work\history.jsonl is now a symlink. Press the up arrow in a Work chat and see prompts typed in Main.
 4. Optional: tick plugins only if you installed plugins by hand. Plugins marked @synced come from your claude.ai login and need no sharing.
+
+## I. Link check
+
+1. Link history.jsonl to Work. Run Claude Accounts: Verify Shared Links. It says all links are intact.
+2. Replace the link as a purge would: `Remove-Item C:\Users\Romeo\.claude-work\history.jsonl; "x" | Set-Content C:\Users\Romeo\.claude-work\history.jsonl`.
+3. Reload the window. A warning names Work and history.jsonl. Click Repair.
+4. `Get-Item C:\Users\Romeo\.claude-work\history.jsonl | Select LinkType` shows SymbolicLink, and history.jsonl.bak exists next to it.
+5. Optional: repeat the real test. Run `claude purge` on a throwaway project with CLAUDE_CONFIG_DIR set to Work, reload, and confirm the warning appears.

@@ -20,7 +20,7 @@ import {
 import { decideStartup, StartupPromptMode } from './decision';
 import { checkFileSymlinks } from './devmode';
 import { excludeFromGit } from './gitExclude';
-import { ITEM_CAVEATS, linkShared } from './linker';
+import { ITEM_CAVEATS, checkLinks, linkShared } from './linker';
 import { ProjectChoice, ProjectStore } from './projectStore';
 
 const SELF = 'claudeAccounts';
@@ -33,6 +33,7 @@ const KEY_LAST_APPLY = 'lastApply';
 const KEY_ANSWERED_AT = 'answeredAt';
 const KEY_WORKSPACE_REFUSED = 'workspaceRefusedFor';
 const KEY_PENDING_SETUP = 'pendingAccountSetup';
+const KEY_LINKED = 'linkedItems';
 const PENDING_SETUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const RECENT_MS = 20_000;
 const RELOAD_DELAY_MS = 600;
@@ -751,6 +752,7 @@ async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<v
     }
   }
   const results = linkShared(main, target, items);
+  recordLinked(acct, results.filter((r) => r.status === 'linked' || r.status === 'ok').map((r) => r.item));
   out.info(`Link results for ${acct.label}:`);
   for (const r of results) {
     out.info(`  ${r.status.padEnd(7)} ${r.item}  ${r.detail}`);
@@ -762,6 +764,80 @@ async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<v
   } else {
     void vscode.window.showInformationMessage(`Linked shared folders for ${acct.label}.`);
   }
+}
+
+// ---------------------------------------------------------------- link health
+
+function linkedMap(): Record<string, string[]> {
+  return context.globalState.get<Record<string, string[]>>(KEY_LINKED) ?? {};
+}
+
+function recordLinked(acct: Account, items: string[]): void {
+  if (!items.length) {
+    return;
+  }
+  const map = { ...linkedMap() };
+  map[acct.label] = Array.from(new Set([...(map[acct.label] ?? []), ...items]));
+  void context.globalState.update(KEY_LINKED, map);
+}
+
+interface BrokenLinks {
+  account: Account;
+  items: string[];
+}
+
+function findBrokenLinks(): BrokenLinks[] {
+  const map = linkedMap();
+  const broken: BrokenLinks[] = [];
+  for (const acct of accounts()) {
+    const items = map[acct.label];
+    if (!acct.configDir || !items?.length) {
+      continue;
+    }
+    const bad = checkLinks(mainDir(), accountDir(acct), items)
+      .filter((h) => h.state !== 'ok')
+      .map((h) => h.item);
+    if (bad.length) {
+      broken.push({ account: acct, items: bad });
+    }
+  }
+  return broken;
+}
+
+/** Warns when a shared item was replaced by a normal file or folder, and offers to repair it. */
+async function verifyLinks(manual: boolean): Promise<void> {
+  if (!manual && ownConfig().get<boolean>('verifyLinks') === false) {
+    return;
+  }
+  const broken = findBrokenLinks();
+  if (!broken.length) {
+    if (manual) {
+      void vscode.window.showInformationMessage('All shared links are intact.');
+    }
+    return;
+  }
+  const text = broken.map((b) => `${b.account.label}: ${b.items.join(', ')}`).join('; ');
+  out.warn(`Shared links no longer in place: ${text}`);
+  const pick = await vscode.window.showWarningMessage(
+    `Some shared items are no longer linked (${text}). Claude Code can replace a link with a normal file, for example during claude purge. Repair renames the copy in the account folder to .bak and links it again.`,
+    'Repair',
+    'Not now'
+  );
+  if (pick !== 'Repair') {
+    return;
+  }
+  for (const b of broken) {
+    const results = linkShared(mainDir(), accountDir(b.account), b.items);
+    for (const r of results) {
+      out.info(`  repair ${b.account.label} ${r.status.padEnd(7)} ${r.item}  ${r.detail}`);
+    }
+    if (results.some((r) => r.status === 'error')) {
+      out.show(true);
+      void vscode.window.showErrorMessage(`Could not repair every item for ${b.account.label}. See the output panel.`);
+      return;
+    }
+  }
+  void vscode.window.showInformationMessage('Shared links repaired.');
 }
 
 // ---------------------------------------------------------------- add account wizard
@@ -934,6 +1010,7 @@ export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
     reg('claudeAccounts.openOnboarding', openWalkthrough),
     reg('claudeAccounts.openProfileGuide', openProfileGuide),
     reg('claudeAccounts.addAccount', cmdAddAccount),
+    reg('claudeAccounts.verifyLinks', () => verifyLinks(true)),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(`${CLAUDE}.${ENV_KEY}`) || e.affectsConfiguration(SELF)) {
         refreshStatus();
@@ -944,6 +1021,7 @@ export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
   refreshStatus();
   const firstRun = maybeShowWelcome();
   const resumedSetup = maybeResumeAccountSetup();
+  void verifyLinks(false);
   const ready = runStartup(firstRun || resumedSetup).catch((err) => {
     out.error(`Startup flow failed: ${String(err)}`);
   });

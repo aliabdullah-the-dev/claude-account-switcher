@@ -704,6 +704,54 @@ test('escaping the caveat picker cancels linking', async () => {
   assert.ok(!fs.existsSync(path.join(dir, 'plugins')));
 });
 
+test('a replaced shared file is detected at startup and repaired on request', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-hl-'));
+  tempDirs.push(base);
+  const dir = path.join(base, 'client');
+  fs.mkdirSync(dir);
+  const main = path.join(FAKE_HOME, '.claude');
+  fs.mkdirSync(main, { recursive: true });
+  fs.writeFileSync(path.join(main, 'history.jsonl'), 'shared\n');
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Client', configDir: dir },
+  ];
+  world.settings['claudeAccounts.sharedItems'] = ['history.jsonl'];
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => i.label === 'Client'));
+  world.quickPickAnswers.push((items) => items); // tick history.jsonl
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Link'));
+  await world.commands['claudeAccounts.linkShared']();
+  assert.ok(fs.lstatSync(path.join(dir, 'history.jsonl')).isSymbolicLink());
+  assert.deepEqual((world.globalState['linkedItems'] as Any)['Client'], ['history.jsonl']);
+
+  // A healthy window says nothing.
+  world.warnings.length = 0;
+  await openWindow();
+  assert.equal(world.warnings.length, 0);
+
+  // claude purge replaces the link with a normal file.
+  fs.rmSync(path.join(dir, 'history.jsonl'));
+  fs.writeFileSync(path.join(dir, 'history.jsonl'), 'separate\n');
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Repair'));
+  await openWindow();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(world.warnings.some((m) => /no longer linked \(Client: history.jsonl\)/.test(m)));
+  assert.ok(fs.lstatSync(path.join(dir, 'history.jsonl')).isSymbolicLink(), 'repaired');
+  assert.ok(fs.existsSync(path.join(dir, 'history.jsonl.bak')), 'the replaced copy is kept as .bak');
+});
+
+test('verifyLinks can be turned off and the manual command reports a healthy state', async () => {
+  world.settings['claudeAccounts.verifyLinks'] = false;
+  world.globalState['linkedItems'] = { Work: ['rules'] };
+  await openWindow();
+  assert.equal(world.warnings.length, 0, 'no startup warning when disabled');
+  world.settings['claudeAccounts.verifyLinks'] = undefined;
+  world.globalState['linkedItems'] = {};
+  await world.commands['claudeAccounts.verifyLinks']();
+  assert.ok(world.messages.some((m) => /All shared links are intact/.test(m)));
+});
+
 after(() => {
   fs.rmSync(FAKE_HOME, { recursive: true, force: true });
   for (const d of tempDirs) {

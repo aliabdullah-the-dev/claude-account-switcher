@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { linkShared } from '../src/linker';
+import { checkLinks, linkShared } from '../src/linker';
 
 function setup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-'));
@@ -129,6 +129,28 @@ test('optional files are skipped until they exist, new folders are created and l
     fs.writeFileSync(path.join(main, 'history.jsonl'), '{"a":1}\n');
     const again = linkShared(main, target, ['history.jsonl']);
     assert.ok(['linked', 'error'].includes(again[0].status));
+  } finally {
+    fs.rmSync(main, { recursive: true, force: true });
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('checkLinks reports ok, replaced and missing', () => {
+  const main = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-ck-'));
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-ck-'));
+  try {
+    fs.writeFileSync(path.join(main, 'history.jsonl'), 'a\n');
+    linkShared(main, target, ['history.jsonl', 'rules']);
+    const state = (item: string) => checkLinks(main, target, [item])[0].state;
+    assert.equal(state('history.jsonl'), 'ok');
+    assert.equal(state('rules'), 'ok');
+    // Simulate claude purge replacing the link with a normal file.
+    fs.rmSync(path.join(target, 'history.jsonl'));
+    fs.writeFileSync(path.join(target, 'history.jsonl'), 'b\n');
+    assert.equal(state('history.jsonl'), 'replaced');
+    fs.rmSync(path.join(target, 'rules'), { recursive: true, force: true });
+    assert.equal(state('rules'), 'missing');
+    assert.deepEqual(checkLinks(main, target, ['.credentials.json', '../x']), []);
   } finally {
     fs.rmSync(main, { recursive: true, force: true });
     fs.rmSync(target, { recursive: true, force: true });

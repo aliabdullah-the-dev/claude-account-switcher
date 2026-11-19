@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- New link check. At startup the extension verifies that every shared item it linked is still a link, and warns if Claude Code replaced one with a normal file (confirmed in testing: `claude purge` run under the Work account replaced the `history.jsonl` link). Repair renames the replaced copy to `.bak` and links it again.
+- New command **Claude Accounts: Verify Shared Links** and setting `claudeAccounts.verifyLinks` (default on).
+- The paste-cache note now explains that it belongs with `history.jsonl` and that a purge does not break it, because it is a folder link.
+
 ## 1.3.3
 
 - Removed the "not ticked by default" label from the caveat list.

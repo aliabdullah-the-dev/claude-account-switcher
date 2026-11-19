@@ -52,12 +52,16 @@ Run **Claude Accounts: Add Account**. The wizard names the account, creates its 
 | `plans`, `tasks` | Yes | Plan files and task lists |
 | `CLAUDE.md`, `settings.json`, `keybindings.json` | Yes | Instructions, preferences and shortcuts (file links need Windows Developer Mode) |
 | `plugins` | Confirmed, off by default | Plugins synced from your claude.ai account download here, so accounts can overwrite each other's synced plugins |
-| `history.jsonl` | Confirmed, off by default | Shared prompt history. `claude purge` rewrites the file and may replace the link with a normal file. Run Link Shared Folders again if that happens |
-| `paste-cache` | Confirmed, off by default | Only useful together with `history.jsonl` |
+| `history.jsonl` | Confirmed, off by default | Shared prompt history. Tested: `claude purge` run under Work replaces the link with a normal file. The extension detects this and offers a repair. Purge from the Main account to avoid it |
+| `paste-cache` | Confirmed, off by default | Text of large pastes. Prompt history points to it, so tick it together with `history.jsonl`. A folder link, so a purge does not break it |
 | `.credentials.json`, `.claude.json` | Never | Login, MCP servers added at user scope, and per-project trust |
 | `stats-cache.json`, `sessions`, `jobs`, `daemon`, `ide`, `backups`, `cache`, `telemetry`, `state`, `.last-cleanup` | No | Account or running-process specific |
 
 Things linking cannot share: connectors (they follow the claude.ai login) and MCP servers added with `claude mcp add` at user scope (they live in `.claude.json`). Add those again in each account, or put them in a project `.mcp.json`.
+
+## Link check
+
+The extension remembers what it linked and checks at startup that each item is still a link. If Claude Code replaced one with a normal file, for example `history.jsonl` after `claude purge` under a linked account, you get a warning with a Repair button. Repair renames the replaced copy to `.bak` and links it again. Run **Claude Accounts: Verify Shared Links** to check on demand, or turn the startup check off with `claudeAccounts.verifyLinks`.
 
 ## Settings
 

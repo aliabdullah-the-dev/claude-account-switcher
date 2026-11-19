@@ -32,7 +32,7 @@ export const ITEM_CAVEATS: Readonly<Record<string, string>> = {
   'history.jsonl':
     'Both accounts share one prompt history for up-arrow and Ctrl+R recall. Claude Code rewrites this file when you run claude purge, and that rewrite may replace the link with a normal file. If that happens the accounts quietly stop sharing history. Run Link Shared Folders again to fix it. Purging a project also removes its prompts for both accounts.',
   'paste-cache':
-    'Only useful together with history.jsonl, because recalled prompts point to it.',
+    'Holds the text of large pastes. Prompt history points to it, so tick it together with history.jsonl or recalled prompts from the other account lose their pasted text. It is a normal folder link, so a purge does not break it.',
   plugins:
     'Linking makes Work use the main plugins folder, and the existing Work plugins folder is renamed to plugins.bak. Plugins marked @synced (for example cowork-plugin-management@synced) come from your claude.ai account and are downloaded for each login, so sharing gains nothing and the accounts can overwrite each other. Leave this unticked unless you installed plugins by hand and want them in both accounts.',
 };
@@ -174,4 +174,29 @@ export function linkShared(mainPath: string, targetPath: string, items: readonly
     }
   }
   return results;
+}
+
+export type LinkState = 'ok' | 'replaced' | 'missing';
+
+export interface LinkHealth {
+  item: string;
+  state: LinkState;
+}
+
+/**
+ * Checks that each item in the target is still a link to the main folder.
+ * 'replaced' means a normal file or folder (or a link somewhere else) sits where the link should be,
+ * which is what happens when Claude Code rewrites a linked file, for example during claude purge.
+ */
+export function checkLinks(mainPath: string, targetPath: string, items: readonly string[]): LinkHealth[] {
+  return items
+    .filter((item) => isSafeItemName(item) && !NEVER_SHARE.has(item))
+    .map((item) => {
+      const src = path.join(mainPath, item);
+      const dst = path.join(targetPath, item);
+      if (!exists(dst)) {
+        return { item, state: 'missing' as const };
+      }
+      return { item, state: isLink(dst) && pointsTo(dst, src) ? ('ok' as const) : ('replaced' as const) };
+    });
 }
