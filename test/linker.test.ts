@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { checkLinks, linkShared } from '../src/linker';
+import { checkLinks, linkShared, unlinkShared } from '../src/linker';
 
 function setup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-'));
@@ -151,6 +151,30 @@ test('checkLinks reports ok, replaced and missing', () => {
     fs.rmSync(path.join(target, 'rules'), { recursive: true, force: true });
     assert.equal(state('rules'), 'missing');
     assert.deepEqual(checkLinks(main, target, ['.credentials.json', '../x']), []);
+  } finally {
+    fs.rmSync(main, { recursive: true, force: true });
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('unlinkShared removes only links and restores a .bak copy', () => {
+  const main = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-ul-'));
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-ul-'));
+  try {
+    fs.writeFileSync(path.join(main, 'history.jsonl'), 'shared\n');
+    fs.writeFileSync(path.join(target, 'history.jsonl'), 'mine\n');
+    linkShared(main, target, ['history.jsonl', 'rules']);
+    fs.writeFileSync(path.join(target, 'real.txt'), 'x');
+    const r = unlinkShared(target, ['history.jsonl', 'rules', 'real.txt', 'nothing']);
+    const by = Object.fromEntries(r.map((x) => [x.item, x.status]));
+    assert.equal(by['history.jsonl'], 'unlinked');
+    assert.equal(by['rules'], 'unlinked');
+    assert.equal(by['real.txt'], 'skipped');
+    assert.equal(by['nothing'], 'skipped');
+    assert.equal(fs.readFileSync(path.join(target, 'history.jsonl'), 'utf8'), 'mine\n', 'earlier copy restored');
+    assert.equal(fs.readFileSync(path.join(main, 'history.jsonl'), 'utf8'), 'shared\n', 'shared data untouched');
+    assert.ok(fs.existsSync(path.join(main, 'rules')));
+    assert.ok(fs.existsSync(path.join(target, 'real.txt')));
   } finally {
     fs.rmSync(main, { recursive: true, force: true });
     fs.rmSync(target, { recursive: true, force: true });

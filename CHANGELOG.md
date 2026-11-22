@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1
+
+- Fix: the caveat list showed everything unticked on the second run. Items that are linked now start ticked and say "Linked now (your selection)". Items that are not linked say "Not linked (default)", or "Not linked (a normal copy is there)" when a normal file replaced a link.
+- Unticking an item that is linked now removes its link. The shared data stays in the main folder, and a `.bak` copy from the earlier link is moved back into place. The confirmation names what will be unlinked.
+
 ## 1.4.0
 
 - New link check. At startup the extension verifies that every shared item it linked is still a link, and warns if Claude Code replaced one with a normal file (confirmed in testing: `claude purge` run under the Work account replaced the `history.jsonl` link). Repair renames the replaced copy to `.bak` and links it again.

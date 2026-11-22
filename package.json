@@ -2,7 +2,7 @@
   "name": "claude-account-switcher",
   "displayName": "Claude Account Switcher",
   "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "publisher": "ali-abdullah",
   "author": {
     "name": "Ali Abdullah"

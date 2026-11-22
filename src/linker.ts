@@ -37,7 +37,7 @@ export const ITEM_CAVEATS: Readonly<Record<string, string>> = {
     'Linking makes Work use the main plugins folder, and the existing Work plugins folder is renamed to plugins.bak. Plugins marked @synced (for example cowork-plugin-management@synced) come from your claude.ai account and are downloaded for each login, so sharing gains nothing and the accounts can overwrite each other. Leave this unticked unless you installed plugins by hand and want them in both accounts.',
 };
 
-export type LinkStatus = 'linked' | 'ok' | 'skipped' | 'error';
+export type LinkStatus = 'linked' | 'ok' | 'skipped' | 'error' | 'unlinked';
 
 export interface LinkResult {
   item: string;
@@ -199,4 +199,44 @@ export function checkLinks(mainPath: string, targetPath: string, items: readonly
       }
       return { item, state: isLink(dst) && pointsTo(dst, src) ? ('ok' as const) : ('replaced' as const) };
     });
+}
+
+/**
+ * Removes the link for each item in the target. Only links are removed, never real files or the
+ * shared data behind them. A <item>.bak left by an earlier link is moved back into place.
+ */
+export function unlinkShared(targetPath: string, items: readonly string[]): LinkResult[] {
+  const results: LinkResult[] = [];
+  for (const item of items) {
+    if (!isSafeItemName(item) || NEVER_SHARE.has(item)) {
+      results.push({ item, status: 'error', detail: 'Invalid item name.' });
+      continue;
+    }
+    const dst = path.join(targetPath, item);
+    if (!exists(dst)) {
+      results.push({ item, status: 'skipped', detail: 'Nothing there.' });
+      continue;
+    }
+    if (!isLink(dst)) {
+      results.push({ item, status: 'skipped', detail: 'Not a link, left alone.' });
+      continue;
+    }
+    try {
+      try {
+        fs.unlinkSync(dst);
+      } catch {
+        fs.rmdirSync(dst); // a Windows junction to a folder is removed this way
+      }
+      const bak = `${dst}.bak`;
+      let detail = 'Link removed.';
+      if (exists(bak) && !exists(dst)) {
+        fs.renameSync(bak, dst);
+        detail = 'Link removed and the earlier copy restored from .bak.';
+      }
+      results.push({ item, status: 'unlinked', detail });
+    } catch (err) {
+      results.push({ item, status: 'error', detail: String((err as Error).message ?? err) });
+    }
+  }
+  return results;
 }

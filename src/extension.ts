@@ -20,7 +20,7 @@ import {
 import { decideStartup, StartupPromptMode } from './decision';
 import { checkFileSymlinks } from './devmode';
 import { excludeFromGit } from './gitExclude';
-import { ITEM_CAVEATS, checkLinks, linkShared } from './linker';
+import { ITEM_CAVEATS, checkLinks, linkShared, unlinkShared } from './linker';
 import { ProjectChoice, ProjectStore } from './projectStore';
 
 const SELF = 'claudeAccounts';
@@ -721,17 +721,28 @@ async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<v
   const target = accountDir(acct);
   let items = sharedItems();
   const caveatItems = items.filter((i) => i in ITEM_CAVEATS);
+  let toUnlink: string[] = [];
   if (caveatItems.length) {
+    const health = new Map(checkLinks(main, target, caveatItems).map((h) => [h.item, h.state]));
     const chosen = await vscode.window.showQuickPick(
-      caveatItems.map((i) => ({
-        label: i,
-        detail: ITEM_CAVEATS[i],
-        picked: false,
-      })),
+      caveatItems.map((i) => {
+        const state = health.get(i);
+        return {
+          label: i,
+          description:
+            state === 'ok'
+              ? 'Linked now (your selection)'
+              : state === 'replaced'
+                ? 'Not linked (a normal copy is there)'
+                : 'Not linked (default)',
+          detail: ITEM_CAVEATS[i],
+          picked: state === 'ok',
+        };
+      }),
       {
         canPickMany: true,
         title: `Confirm items with caveats for ${acct.label}`,
-        placeHolder: 'Tick what you want to share. Unticked items are left alone. Escape cancels linking.',
+        placeHolder: 'Ticked items are linked. Unticking an item that is linked removes its link. Escape cancels.',
         ignoreFocusOut: true,
       }
     );
@@ -739,17 +750,28 @@ async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<v
       return;
     }
     const keep = new Set(chosen.map((c) => c.label));
+    toUnlink = caveatItems.filter((i) => health.get(i) === 'ok' && !keep.has(i));
     items = items.filter((i) => !(i in ITEM_CAVEATS) || keep.has(i));
   }
   if (opts.confirm) {
+    const unlinkText = toUnlink.length
+      ? ` ${toUnlink.join(', ')} will be unlinked: only the link is removed, the shared data stays in ${main}.`
+      : '';
     const ok = await vscode.window.showWarningMessage(
-      `Link ${items.join(', ')} in ${target} to ${main}? Existing copies in the account folder are renamed to .bak, never deleted. Close other Claude Code sessions first.`,
+      `Link ${items.join(', ')} in ${target} to ${main}? Existing copies in the account folder are renamed to .bak, never deleted.${unlinkText} Close other Claude Code sessions first.`,
       { modal: true },
       'Link'
     );
     if (ok !== 'Link') {
       return;
     }
+  }
+  if (toUnlink.length) {
+    const removed = unlinkShared(target, toUnlink);
+    for (const r of removed) {
+      out.info(`  ${r.status.padEnd(7)} ${r.item}  ${r.detail}`);
+    }
+    forgetLinked(acct, removed.filter((r) => r.status === 'unlinked').map((r) => r.item));
   }
   const results = linkShared(main, target, items);
   recordLinked(acct, results.filter((r) => r.status === 'linked' || r.status === 'ok').map((r) => r.item));
@@ -778,6 +800,12 @@ function recordLinked(acct: Account, items: string[]): void {
   }
   const map = { ...linkedMap() };
   map[acct.label] = Array.from(new Set([...(map[acct.label] ?? []), ...items]));
+  void context.globalState.update(KEY_LINKED, map);
+}
+
+function forgetLinked(acct: Account, items: string[]): void {
+  const map = { ...linkedMap() };
+  map[acct.label] = (map[acct.label] ?? []).filter((i) => !items.includes(i));
   void context.globalState.update(KEY_LINKED, map);
 }
 

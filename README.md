@@ -59,6 +59,10 @@ Run **Claude Accounts: Add Account**. The wizard names the account, creates its 
 
 Things linking cannot share: connectors (they follow the claude.ai login) and MCP servers added with `claude mcp add` at user scope (they live in `.claude.json`). Add those again in each account, or put them in a project `.mcp.json`.
 
+## Choosing items with caveats
+
+Linking shows a tick list for `plugins`, `history.jsonl` and `paste-cache`. Items that are linked right now start ticked and say "Linked now (your selection)", the others say "Not linked (default)". Unticking a linked item removes its link, and the shared data stays in the main folder.
+
 ## Link check
 
 The extension remembers what it linked and checks at startup that each item is still a link. If Claude Code replaced one with a normal file, for example `history.jsonl` after `claude purge` under a linked account, you get a warning with a Repair button. Repair renames the replaced copy to `.bak` and links it again. Run **Claude Accounts: Verify Shared Links** to check on demand, or turn the startup check off with `claudeAccounts.verifyLinks`.

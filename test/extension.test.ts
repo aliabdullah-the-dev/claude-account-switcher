@@ -752,6 +752,50 @@ test('verifyLinks can be turned off and the manual command reports a healthy sta
   assert.ok(world.messages.some((m) => /All shared links are intact/.test(m)));
 });
 
+test('the caveat list shows what is linked now, pre-ticks it, and unticking removes the link', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-pk-'));
+  tempDirs.push(base);
+  const dir = path.join(base, 'client');
+  fs.mkdirSync(dir);
+  const main = path.join(FAKE_HOME, '.claude');
+  fs.mkdirSync(main, { recursive: true });
+  fs.writeFileSync(path.join(main, 'history.jsonl'), 'shared\n');
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Client', configDir: dir },
+  ];
+  world.settings['claudeAccounts.sharedItems'] = ['history.jsonl', 'paste-cache'];
+  await openWindow();
+  const run = async (choose: (items: Any[]) => Any[]): Promise<Any[]> => {
+    let seen: Any[] = [];
+    world.quickPickAnswers.push((items) => items.find((i) => i.label === 'Client'));
+    world.quickPickAnswers.push((items) => {
+      seen = items;
+      return choose(items);
+    });
+    world.warningAnswers.push((_m, b) => b.find((x) => x === 'Link'));
+    await world.commands['claudeAccounts.linkShared']();
+    return seen;
+  };
+
+  let seen = await run((items) => items.filter((i) => i.label === 'history.jsonl'));
+  assert.ok(seen.every((i) => !i.picked && /Not linked \(default\)/.test(i.description)));
+  assert.ok(fs.lstatSync(path.join(dir, 'history.jsonl')).isSymbolicLink());
+
+  seen = await run((items) => items); // second time: history is pre-ticked and labelled
+  const hist = seen.find((i) => i.label === 'history.jsonl');
+  assert.equal(hist.picked, true);
+  assert.match(hist.description, /Linked now \(your selection\)/);
+  assert.equal(seen.find((i) => i.label === 'paste-cache').picked, false);
+  assert.ok(fs.lstatSync(path.join(dir, 'paste-cache')).isSymbolicLink());
+
+  seen = await run((items) => items.filter((i) => i.label === 'paste-cache')); // untick history
+  assert.ok(!fs.existsSync(path.join(dir, 'history.jsonl')), 'history link removed');
+  assert.equal(fs.readFileSync(path.join(main, 'history.jsonl'), 'utf8'), 'shared\n', 'shared file untouched');
+  assert.ok(world.warnings.some((m) => /history.jsonl will be unlinked/.test(m)));
+  assert.deepEqual((world.globalState['linkedItems'] as Any)['Client'], ['paste-cache']);
+});
+
 after(() => {
   fs.rmSync(FAKE_HOME, { recursive: true, force: true });
   for (const d of tempDirs) {
