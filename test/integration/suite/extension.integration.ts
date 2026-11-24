@@ -11,7 +11,7 @@ const WORK_DIR = path.normalize(path.join(os.homedir(), '.claude-work'));
 
 interface Api {
   ready: Promise<void>;
-  switchAccount(label: string): Promise<'unchanged' | 'changed' | 'failed'>;
+  switchAccount(label: string): Promise<'unchanged' | 'changed' | 'failed' | 'cancelled'>;
 }
 
 type Env = Array<{ name: string; value: string }>;

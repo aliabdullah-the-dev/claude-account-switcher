@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0
+
+- Switching now checks whether Claude Code is working in any window. If a chat is running a turn or waiting for your permission, you get a warning that names the account and project, and Switch Anyway is the only way to continue. Idle chats do not warn. The check covers every configured account folder, so a window on another account is included.
+- Also applies to the Add Account setup step. The startup auto-apply uses the same check.
+- New setting `claudeAccounts.warnWhenClaudeBusy` (default on).
+- The check reads `sessions/<pid>.json` in each account folder. Claude Code does not document that format, so it is read defensively, and a file it cannot understand is ignored. See TESTING.md section J to verify it on your machine.
+
 ## 1.4.1
 
 - Fix: the caveat list showed everything unticked on the second run. Items that are linked now start ticked and say "Linked now (your selection)". Items that are not linked say "Not linked (default)", or "Not linked (a normal copy is there)" when a normal file replaced a link.

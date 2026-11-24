@@ -68,3 +68,11 @@ Automated tests cannot open two real windows, so run this once on a Windows mach
 3. Reload the window. A warning names Work and history.jsonl. Click Repair.
 4. `Get-Item C:\Users\Romeo\.claude-work\history.jsonl | Select LinkType` shows SymbolicLink, and history.jsonl.bak exists next to it.
 5. Optional: repeat the real test. Run `claude purge` on a throwaway project with CLAUDE_CONFIG_DIR set to Work, reload, and confirm the warning appears.
+
+## J. Busy warning
+
+1. Start a long task in a Claude chat in one window (for example ask it to read many files and summarize).
+2. While it is working, in PowerShell: `Get-ChildItem C:\Users\Romeo\.claude-work\sessions | ForEach-Object { Get-Content $_.FullName }` (use `.claude` for the main account). You should see a file with `"status":"busy"`. If the file or the field is missing, tell me what it shows, because the warning depends on it.
+3. From the status bar, try to switch accounts. A warning names the account and project. Cancel, and confirm nothing changed.
+4. Wait for the chat to finish, switch again. No warning.
+5. Leave a permission prompt unanswered. The warning should say the chat is waiting for you.

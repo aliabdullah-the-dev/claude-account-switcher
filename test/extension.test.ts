@@ -244,6 +244,8 @@ const reloads = () => world.executed.filter((e) => e[0] === 'workbench.action.re
 const envValue = () => (world.settings['claudeCode.environmentVariables'] as Any[] | undefined)?.[0]?.value;
 
 beforeEach(() => {
+  fs.rmSync(path.join(FAKE_HOME, '.claude', 'sessions'), { recursive: true, force: true });
+  fs.rmSync(path.join(WORK_DIR, 'sessions'), { recursive: true, force: true });
   world = freshWorld();
 });
 
@@ -794,6 +796,51 @@ test('the caveat list shows what is linked now, pre-ticks it, and unticking remo
   assert.equal(fs.readFileSync(path.join(main, 'history.jsonl'), 'utf8'), 'shared\n', 'shared file untouched');
   assert.ok(world.warnings.some((m) => /history.jsonl will be unlinked/.test(m)));
   assert.deepEqual((world.globalState['linkedItems'] as Any)['Client'], ['paste-cache']);
+});
+
+function writeSession(configDir: string, pid: number, status: string, cwd = 'C:\\Projects\\LMS'): void {
+  fs.mkdirSync(path.join(configDir, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'sessions', `${pid}.json`), JSON.stringify({ pid, status, cwd }));
+}
+
+test('switching warns when Claude is working in any window and stays put if you cancel', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  writeSession(path.join(FAKE_HOME, '.claude'), process.pid, 'busy');
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  await world.commands['claudeAccounts.switch']();
+  assert.ok(world.warnings.some((m) => /still active/.test(m) && /LMS \(working\)/.test(m)));
+  assert.equal(envValue(), undefined, 'not switched');
+  assert.equal(reloads(), 0);
+});
+
+test('Switch Anyway goes ahead, and idle sessions do not warn', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  writeSession(path.join(FAKE_HOME, '.claude'), process.pid, 'busy');
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Switch Anyway'));
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(envValue(), WORK_DIR);
+
+  world.settings['claudeCode.environmentVariables'] = undefined;
+  world.warnings.length = 0;
+  writeSession(path.join(FAKE_HOME, '.claude'), process.pid, 'idle');
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  await world.commands['claudeAccounts.switch']();
+  assert.ok(!world.warnings.some((m) => /still active/.test(m)));
+  assert.equal(envValue(), WORK_DIR);
+});
+
+test('the busy warning can be turned off', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeAccounts.warnWhenClaudeBusy'] = false;
+  writeSession(path.join(FAKE_HOME, '.claude'), process.pid, 'busy');
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i) => /Work/.test(i.label)));
+  await world.commands['claudeAccounts.switch']();
+  assert.ok(!world.warnings.some((m) => /still active/.test(m)));
+  assert.equal(envValue(), WORK_DIR);
 });
 
 after(() => {

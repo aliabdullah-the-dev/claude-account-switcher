@@ -20,6 +20,7 @@ import {
 import { decideStartup, StartupPromptMode } from './decision';
 import { checkFileSymlinks } from './devmode';
 import { excludeFromGit } from './gitExclude';
+import { describeSession, findBusySessions } from './activity';
 import { ITEM_CAVEATS, checkLinks, linkShared, unlinkShared } from './linker';
 import { ProjectChoice, ProjectStore } from './projectStore';
 
@@ -59,7 +60,7 @@ export interface ExtensionApi {
   /** Resolves when the startup flow for this window has finished. */
   ready: Promise<void>;
   /** Switches account by label with no prompts and no reload. Intended for tests and other extensions. */
-  switchAccount(label: string): Promise<'unchanged' | 'changed' | 'failed'>;
+  switchAccount(label: string): Promise<'unchanged' | 'changed' | 'failed' | 'cancelled'>;
 }
 
 // ---------------------------------------------------------------- settings
@@ -282,9 +283,40 @@ function workspaceOverride(): string {
   return currentDir(insp?.workspaceValue) || currentDir(insp?.workspaceFolderValue);
 }
 
-type SwitchOutcome = 'unchanged' | 'changed' | 'failed';
+type SwitchOutcome = 'unchanged' | 'changed' | 'failed' | 'cancelled';
+
+/**
+ * Switching changes the account for every window and reloading stops any chat that is running.
+ * If Claude is working or waiting for you in any window, warn first. Returns false to stop.
+ */
+async function confirmNoClaudeWorking(action: string): Promise<boolean> {
+  if (ownConfig().get<boolean>('warnWhenClaudeBusy') === false) {
+    return true;
+  }
+  const dirs = accounts().map((a) => ({ account: a.label, dir: a.configDir ? accountDir(a) : mainDir() }));
+  const busy = findBusySessions(dirs);
+  if (!busy.length) {
+    return true;
+  }
+  out.warn(`Claude is active: ${busy.map(describeSession).join('; ')}`);
+  const list = busy.map(describeSession).join(', ');
+  const pick = await vscode.window.showWarningMessage(
+    `Claude is still active in ${busy.length === 1 ? 'a window' : `${busy.length} windows`} (${list}). ${action} can interrupt it and reloading the window stops the chat. Wait until it finishes, then try again.`,
+    { modal: true },
+    'Switch Anyway'
+  );
+  return pick === 'Switch Anyway';
+}
 
 async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promise<SwitchOutcome> {
+  if (how !== 'api') {
+    const current = activeAccount(accounts());
+    if (!current || current.label !== acct.label) {
+      if (!(await confirmNoClaudeWorking(`Switching to ${acct.label}`))) {
+        return 'cancelled';
+      }
+    }
+  }
   let changed: boolean;
   try {
     changed = await writeAccountSetting(acct);
@@ -913,6 +945,9 @@ async function cmdAddAccount(): Promise<void> {
 }
 
 async function beginAccountSetup(acct: Account): Promise<void> {
+  if (!(await confirmNoClaudeWorking(`Setting up ${acct.label}`))) {
+    return;
+  }
   if ((await switchTo(acct, 'api')) === 'failed') {
     return;
   }

@@ -63,6 +63,10 @@ Things linking cannot share: connectors (they follow the claude.ai login) and MC
 
 Linking shows a tick list for `plugins`, `history.jsonl` and `paste-cache`. Items that are linked right now start ticked and say "Linked now (your selection)", the others say "Not linked (default)". Unticking a linked item removes its link, and the shared data stays in the main folder.
 
+## Warning when Claude is working
+
+Switching accounts changes the setting for every window, and the reload stops running chats. Before switching, the extension looks at the running Claude Code processes in each account folder and warns if any is working or waiting for you. You can cancel, wait for it to finish, or choose Switch Anyway. Turn this off with `claudeAccounts.warnWhenClaudeBusy`. The check relies on files Claude Code keeps in each account's `sessions` folder, which are not a documented interface and may change between versions.
+
 ## Link check
 
 The extension remembers what it linked and checks at startup that each item is still a link. If Claude Code replaced one with a normal file, for example `history.jsonl` after `claude purge` under a linked account, you get a warning with a Repair button. Repair renames the replaced copy to `.bak` and links it again. Run **Claude Accounts: Verify Shared Links** to check on demand, or turn the startup check off with `claudeAccounts.verifyLinks`.
