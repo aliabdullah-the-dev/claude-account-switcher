@@ -1,0 +1,82 @@
+name: Release
+
+# Builds, tests and packages the extension, then publishes a GitHub release with the .vsix attached.
+# Runs when a version tag (v1.2.3) is pushed. For a tag that already exists, run it by hand from the
+# Actions tab with "Run workflow" and enter the tag.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release, for example v1.6.2'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Windows, because the link tests create real junctions and file symlinks, as on the machines this runs on.
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check that the tag matches package.json
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match the package.json version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: npm ci
+
+      - name: Typecheck, test and package
+        run: npm run package
+
+      # Every CHANGELOG section after the previous tag, up to this version. The script lives here, not in
+      # the repo, so it also works when releasing an older tag by hand.
+      - name: Write the release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          previous=$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)
+          node - "$VERSION" "${previous#v}" > release-notes.md <<'EOF'
+          const fs = require('fs');
+          const [version, previous] = process.argv.slice(2);
+          const sections = fs.readFileSync('CHANGELOG.md', 'utf8').split(/^## /m).slice(1).map((block) => {
+            const [heading, ...body] = block.split('\n');
+            return { version: heading.trim(), body: body.join('\n').trim() };
+          });
+          const start = sections.findIndex((s) => s.version === version);
+          if (start === -1) {
+            console.error(`CHANGELOG.md has no "## ${version}" section.`);
+            process.exit(1);
+          }
+          const stop = previous ? sections.findIndex((s) => s.version === previous) : -1;
+          const picked = sections.slice(start, stop > start ? stop : start + 1);
+          console.log(picked.length === 1 ? picked[0].body : picked.map((s) => `### ${s.version}\n\n${s.body}`).join('\n\n'));
+          EOF
+          cat release-notes.md
+
+      - name: Create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$TAG" "claude-account-switcher-$VERSION.vsix"
+          --title "Release $VERSION"
+          --notes-file release-notes.md
+          --verify-tag

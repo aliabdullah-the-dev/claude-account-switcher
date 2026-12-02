@@ -12,3 +12,4 @@ package-lock.json
 CLAUDE.md
 TESTING.md
 media/icon.svg
+.github/**
