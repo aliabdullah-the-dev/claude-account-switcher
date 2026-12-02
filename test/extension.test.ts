@@ -35,6 +35,8 @@ interface World {
   inputAnswers: Array<(opts: Any) => string | undefined>;
   messageAnswers: Array<(msg: string, buttons: string[]) => string | undefined>;
   quickPickCalls: number;
+  /** The label each account picker opened with highlighted. */
+  highlighted: Array<string | undefined>;
   messages: string[];
   warnings: string[];
   commands: Record<string, () => Promise<void>>;
@@ -88,6 +90,35 @@ function buildVscode(w: World): Any {
         w.quickPickCalls++;
         const answer = w.quickPickAnswers.shift();
         return answer ? answer(items) : undefined;
+      },
+      createQuickPick: () => {
+        const accept: Array<() => void> = [];
+        const hide: Array<() => void> = [];
+        const qp: Any = {
+          items: [],
+          activeItems: [],
+          selectedItems: [],
+          onDidAccept: (fn: () => void) => (accept.push(fn), { dispose() {} }),
+          onDidHide: (fn: () => void) => (hide.push(fn), { dispose() {} }),
+          show() {
+            w.quickPickCalls++;
+            queueMicrotask(() => {
+              w.highlighted.push(qp.activeItems[0]?.label);
+              const answer = w.quickPickAnswers.shift();
+              const chosen = answer ? answer(qp.items) : undefined;
+              if (chosen) {
+                qp.selectedItems = [chosen];
+                accept.forEach((f) => f());
+              }
+              hide.forEach((f) => f());
+            });
+          },
+          hide() {
+            hide.forEach((f) => f());
+          },
+          dispose() {},
+        };
+        return qp;
       },
       showInputBox: async (opts: Any) => {
         const answer = w.inputAnswers.shift();
@@ -216,6 +247,7 @@ function freshWorld(): World {
     inputAnswers: [],
     messageAnswers: [],
     quickPickCalls: 0,
+    highlighted: [],
     messages: [],
     warnings: [],
     commands: {},
@@ -234,8 +266,10 @@ async function openWindow(): Promise<Any> {
   return api;
 }
 
+/** Simulates opening the project again later, in a new VS Code session. */
 function expireAnswered(): void {
   delete (world.workspaceStates[world.project.key] ??= {})['answeredAt'];
+  delete (world.workspaceStates[world.project.key] ??= {})['promptedSession'];
   delete world.globalState['lastApply'];
 }
 
@@ -302,14 +336,35 @@ test('"Stop asking at startup" turns the prompt off globally, with undo', async 
   assert.equal(world.settings['claudeAccounts.startupPrompt'], 'ask');
 });
 
-test('escape leaves everything alone and asks again next time', async () => {
+test('escape leaves everything alone, does not ask again on a reload, and asks again next session', async () => {
   world.quickPickAnswers.push(() => undefined);
   await openWindow();
   assert.equal(envValue(), undefined);
   assert.equal(reloads(), 0);
+  await openWindow(); // a window reload in the same VS Code session
+  assert.equal(world.quickPickCalls, 1, 'not asked on a reload');
+  expireAnswered();
   world.quickPickAnswers.push(() => undefined);
   await openWindow();
-  assert.equal(world.quickPickCalls, 2);
+  assert.equal(world.quickPickCalls, 2, 'asked again next session');
+});
+
+test('switching from the status bar answers the question, so the reload after it does not ask', async () => {
+  world.settings['claudeAccounts.reloadAfterSwitch'] = 'always';
+  world.quickPickAnswers.push(() => undefined); // the first prompt when the project opens
+  await openWindow();
+  expireAnswered(); // even in a new session where the prompt would normally ask
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  await openWindow();
+  world.settings['claudeAccounts.startupPrompt'] = 'ask';
+  world.quickPickAnswers.push((items) => items.find((i: Any) => i.label === 'Work'));
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(envValue(), WORK_DIR);
+  assert.equal(reloads(), 1, 'reloaded automatically');
+  const calls = world.quickPickCalls;
+  await openWindow(); // the reload
+  assert.equal(world.quickPickCalls, calls, 'no startup prompt after the switch');
+  assert.ok(!world.messages.some((m) => /times in a row/.test(m)), 'and no offer to save');
 });
 
 test('startupPrompt=never skips the question but saved projects still switch', async () => {
@@ -841,6 +896,279 @@ test('the busy warning can be turned off', async () => {
   await world.commands['claudeAccounts.switch']();
   assert.ok(!world.warnings.some((m) => /still active/.test(m)));
   assert.equal(envValue(), WORK_DIR);
+});
+
+// ---------------------------------------------------------------- loop guard without a time window
+
+test('loop guard still catches a reset when the reload took a long time', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  await openWindow();
+  assert.equal(reloads(), 1);
+  (world.globalState['lastApply'] as Any).ts = Date.now() - 5 * 60 * 1000; // a five minute reload
+  delete world.settings['claudeCode.environmentVariables'];
+  await openWindow();
+  assert.equal(reloads(), 1, 'no second reload');
+  assert.ok(world.warnings.some((w) => /did not stick/.test(w)));
+  assert.equal(world.globalState['lastApply'], undefined, 'the record is closed so a later reload can retry');
+});
+
+test('once the account sticks the record is cleared, so a later re-apply is not mistaken for a loop', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  await openWindow();
+  await openWindow(); // the reload: Work is active now
+  assert.equal(world.globalState['lastApply'], undefined);
+  delete world.settings['claudeCode.environmentVariables']; // the person switched back to Main by hand
+  await openWindow();
+  assert.equal(reloads(), 2, 'the saved account is applied again');
+  assert.ok(!world.warnings.some((w) => /did not stick/.test(w)));
+});
+
+test('an answer skips only the next start, however long the reload takes', async () => {
+  world.settings['claudeAccounts.autoReload'] = false;
+  world.quickPickAnswers.push(pick(/^\$\(account\) Work/));
+  await openWindow();
+  assert.equal(world.quickPickCalls, 1);
+  await openWindow(); // the reload, whenever it happens
+  assert.equal(world.quickPickCalls, 1, 'not asked again on the reload');
+  delete world.settings['claudeCode.environmentVariables'];
+  delete world.workspaceStates[world.project.key]['promptedSession']; // VS Code was restarted
+  world.quickPickAnswers.push(() => undefined);
+  await openWindow(); // a later, normal start
+  assert.equal(world.quickPickCalls, 2, 'asked again next time');
+});
+
+// ---------------------------------------------------------------- offer to save a repeated "Use now"
+
+test('picking "Use now" for the same account twice offers to save it, and saving stops the prompt', async () => {
+  world.quickPickAnswers.push(pick(/^\$\(account\) Work/));
+  await openWindow();
+  assert.ok(!world.messages.some((m) => /times in a row/.test(m)), 'no offer after the first pick');
+
+  expireAnswered();
+  delete world.settings['claudeCode.environmentVariables'];
+  world.quickPickAnswers.push(pick(/^\$\(account\) Work/));
+  world.messageAnswers.push((_m, b) => b.find((x) => x === 'Always use Work here'));
+  await openWindow();
+  assert.ok(world.messages.some((m) => /picked Work for proj-a 2 times in a row/.test(m)));
+  assert.deepEqual((world.globalState['projectChoices'] as Any)['file:///proj-a'], { mode: 'account', account: 'Work' });
+  assert.equal(envValue(), WORK_DIR);
+  assert.equal((world.globalState['oncePicks'] as Any)['file:///proj-a'], undefined, 'the counter is cleared');
+
+  expireAnswered();
+  await openWindow();
+  assert.equal(world.quickPickCalls, 2, 'no third prompt');
+});
+
+test('"Just this time" keeps asking, and a different pick restarts the count', async () => {
+  for (const label of ['Work', 'Work']) {
+    expireAnswered();
+    delete world.settings['claudeCode.environmentVariables'];
+    world.quickPickAnswers.push(pick(new RegExp(`^\\$\\(account\\) ${label}`)));
+    world.messageAnswers.push((_m, b) => b.find((x) => x === 'Just this time'));
+    await openWindow();
+  }
+  assert.equal(world.globalState['projectChoices'], undefined);
+  assert.equal(envValue(), WORK_DIR, 'still switched for this time');
+
+  const offers = () => world.messages.filter((m) => /times in a row/.test(m)).length;
+  const before = offers();
+  expireAnswered();
+  world.quickPickAnswers.push(pick(/^\$\(account\) Main/));
+  await openWindow();
+  assert.equal(offers(), before, 'switching to another account restarts the count');
+});
+
+// ---------------------------------------------------------------- other windows in global mode
+
+function writeVsSession(configDir: string, pid: number, cwd: string, entrypoint = 'claude-vscode', status = 'idle'): void {
+  fs.mkdirSync(path.join(configDir, 'sessions'), { recursive: true });
+  fs.writeFileSync(path.join(configDir, 'sessions', `${pid}.json`), JSON.stringify({ pid, status, cwd, entrypoint }));
+}
+
+test('a startup switch asks first when Claude is open in another window on a different account', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  writeVsSession(path.join(FAKE_HOME, '.claude'), process.pid, 'C:\\Projects\\ERP');
+  await openWindow();
+  assert.ok(world.warnings.some((m) => /every VS Code window/.test(m) && /ERP on Main/.test(m)));
+  assert.equal(envValue(), undefined, 'kept Main because the question was dismissed');
+  assert.equal(reloads(), 0);
+
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Switch All Windows'));
+  await openWindow();
+  assert.equal(envValue(), WORK_DIR);
+  assert.equal(reloads(), 1);
+});
+
+test('the other-windows question can open the profiles guide', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  writeVsSession(path.join(FAKE_HOME, '.claude'), process.pid, 'C:\\Projects\\ERP');
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Two windows, two accounts'));
+  await openWindow();
+  assert.equal(envValue(), undefined);
+  assert.ok(world.executed.some((e) => e[0] === 'workbench.action.openWalkthrough'));
+});
+
+test('no question for chats in this window, terminal sessions, the target account, or with the setting off', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  const main = path.join(FAKE_HOME, '.claude');
+  writeVsSession(main, process.pid, path.join(world.project.fsPath, 'sub')); // this window
+  writeVsSession(main, process.ppid, 'C:\\Projects\\ERP', 'cli'); // a terminal session
+  writeVsSession(WORK_DIR, process.pid, 'C:\\Projects\\LMS'); // already on the target account
+  await openWindow();
+  assert.ok(!world.warnings.some((m) => /every VS Code window/.test(m)));
+  assert.equal(envValue(), WORK_DIR);
+
+  world = freshWorld();
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  world.settings['claudeAccounts.warnOtherWindows'] = false;
+  writeVsSession(main, process.pid, 'C:\\Projects\\ERP');
+  await openWindow();
+  assert.ok(!world.warnings.some((m) => /every VS Code window/.test(m)));
+  assert.equal(envValue(), WORK_DIR);
+});
+
+test('no other-windows question when the account is stored per project', async () => {
+  world.settings['claudeAccounts.settingsScope'] = 'workspace';
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  writeVsSession(path.join(FAKE_HOME, '.claude'), process.pid, 'C:\\Projects\\ERP');
+  await openWindow();
+  assert.ok(!world.warnings.some((m) => /every VS Code window/.test(m)));
+});
+
+test('a busy chat elsewhere shows only the busy warning, not both', async () => {
+  world.globalState['projectChoices'] = { 'file:///proj-a': { mode: 'account', account: 'Work' } };
+  writeVsSession(path.join(FAKE_HOME, '.claude'), process.pid, 'C:\\Projects\\ERP', 'claude-vscode', 'busy');
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Switch Anyway'));
+  await openWindow();
+  assert.equal(world.warnings.filter((m) => /still active|every VS Code window/.test(m)).length, 1);
+  assert.equal(envValue(), WORK_DIR);
+});
+
+// ---------------------------------------------------------------- the main account
+
+const same = (a: string, b: string) => fs.realpathSync(a).toLowerCase() === fs.realpathSync(b).toLowerCase();
+
+test('the account marked main is the one the others link to, and it is not offered as a target', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-main-'));
+  tempDirs.push(base);
+  const personal = path.join(base, 'personal');
+  const client = path.join(base, 'client');
+  fs.mkdirSync(path.join(personal, 'projects', 'from-personal'), { recursive: true });
+  fs.mkdirSync(client);
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Personal', configDir: personal, main: true },
+    { label: 'Client', configDir: client },
+  ];
+  await openWindow();
+  let offered: string[] = [];
+  world.quickPickAnswers.push((items) => {
+    offered = items.map((i: Any) => i.label);
+    return items.find((i: Any) => i.label === 'Client');
+  });
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Link'));
+  await world.commands['claudeAccounts.linkShared']();
+  assert.deepEqual(offered, ['Main', 'Client'], 'the main account is not a link target');
+  assert.ok(same(path.join(client, 'projects'), path.join(personal, 'projects')));
+});
+
+test('changing the main account offers to relink the others to it, and only once', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-main-'));
+  tempDirs.push(base);
+  const oldMain = path.join(FAKE_HOME, '.claude');
+  const personal = path.join(base, 'personal');
+  const client = path.join(base, 'client');
+  fs.mkdirSync(path.join(oldMain, 'projects'), { recursive: true });
+  fs.mkdirSync(path.join(personal, 'projects', 'from-personal'), { recursive: true });
+  fs.mkdirSync(client);
+  fs.symlinkSync(path.join(oldMain, 'projects'), path.join(client, 'projects'), 'junction'); // linked to the old main
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '' },
+    { label: 'Personal', configDir: personal, main: true },
+    { label: 'Client', configDir: client },
+  ];
+  world.globalState['mainDir'] = oldMain;
+  world.globalState['linkedItems'] = { Client: ['projects'] };
+  world.warningAnswers.push((_m, b) => b.find((x) => x === 'Relink'));
+  try {
+    await openWindow();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(world.warnings.some((m) => /main account is now Personal/.test(m)));
+    assert.ok(!world.warnings.some((m) => /no longer linked/.test(m)), 'the link check does not repeat it');
+    assert.ok(same(path.join(client, 'projects'), path.join(personal, 'projects')), 'Client follows the new main');
+    assert.ok(same(path.join(oldMain, 'projects'), path.join(personal, 'projects')), 'the old main account is linked too');
+    assert.ok(fs.existsSync(path.join(oldMain, 'projects.bak')), 'its own data is kept as .bak');
+    assert.equal(world.globalState['mainDir'], path.normalize(personal));
+
+    const before = world.warnings.length;
+    await openWindow();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(world.warnings.length, before, 'no second prompt');
+  } finally {
+    fs.rmSync(path.join(oldMain, 'projects'), { recursive: true, force: true });
+    fs.rmSync(path.join(oldMain, 'projects.bak'), { recursive: true, force: true });
+  }
+});
+
+test('the first start after an update only remembers the main folder', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.globalState['linkedItems'] = { Work: ['projects'] };
+  await openWindow();
+  assert.equal(world.globalState['mainDir'], path.join(FAKE_HOME, '.claude'));
+  assert.ok(!world.warnings.some((m) => /main account is now/.test(m)));
+});
+
+test('a main account written as ${home}/.claude never gets CLAUDE_CONFIG_DIR written', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeAccounts.accounts'] = [
+    { label: 'Main', configDir: '${home}/.claude' },
+    { label: 'Work', configDir: '${home}/.claude-work' },
+  ];
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'CLAUDE_CONFIG_DIR', value: WORK_DIR }];
+  await openWindow();
+  world.quickPickAnswers.push((items) => items.find((i: Any) => /Main/.test(i.label)));
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(world.settings['claudeCode.environmentVariables'], undefined, 'the variable is removed, not set to ~/.claude');
+  assert.match(lastStatusItem.text, /Claude: Main/, 'shown as Main, not custom');
+});
+
+// ---------------------------------------------------------------- the active account is highlighted
+
+test('the startup prompt opens with the active account highlighted, not the first item', async () => {
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'CLAUDE_CONFIG_DIR', value: WORK_DIR }];
+  world.quickPickAnswers.push(() => undefined);
+  await openWindow();
+  assert.deepEqual(world.highlighted, ['$(account) Work']);
+});
+
+test('the status bar switcher opens with the active account highlighted, even below the reload item', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'CLAUDE_CONFIG_DIR', value: WORK_DIR }];
+  await openWindow();
+  world.quickPickAnswers.push(() => undefined);
+  await world.commands['claudeAccounts.switch']();
+  assert.deepEqual(world.highlighted, ['$(check) Work']);
+
+  // After a switch the reload item comes first, but the active account is still the highlighted one.
+  world.quickPickAnswers.push((items) => items.find((i: Any) => i.label === 'Main'));
+  await world.commands['claudeAccounts.switch']();
+  world.quickPickAnswers.push((items) => {
+    assert.match(items[0].label, /Reload window/);
+    return undefined;
+  });
+  await world.commands['claudeAccounts.switch']();
+  assert.equal(world.highlighted[2], '$(check) Main');
+});
+
+test('with an account that is not configured, the pickers fall back to the first item', async () => {
+  world.settings['claudeAccounts.startupPrompt'] = 'never';
+  world.settings['claudeCode.environmentVariables'] = [{ name: 'CLAUDE_CONFIG_DIR', value: '/somewhere/else' }];
+  await openWindow();
+  world.quickPickAnswers.push(() => undefined);
+  await world.commands['claudeAccounts.switch']();
+  assert.deepEqual(world.highlighted, [undefined], 'nothing forced, VS Code highlights the first item');
 });
 
 after(() => {

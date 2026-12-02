@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { checkLinks, linkShared, unlinkShared } from '../src/linker';
+import { mainDir as mainDirOf } from '../src/accounts';
 
 function setup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cas-'));
@@ -178,5 +179,43 @@ test('unlinkShared removes only links and restores a .bak copy', () => {
   } finally {
     fs.rmSync(main, { recursive: true, force: true });
     fs.rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test('after the main account changes, items that already share the same data are left alone', () => {
+  const { tmp, main, done } = setup();
+  try {
+    // The new main folder links to the old main folder, as happens when a linked account becomes main.
+    const newMain = path.join(tmp, '.claude-personal');
+    fs.mkdirSync(newMain);
+    fs.symlinkSync(path.join(main, 'projects'), path.join(newMain, 'projects'), 'junction');
+
+    const res = linkShared(newMain, main, ['projects']);
+    assert.deepEqual(res.map((r) => [r.item, r.status]), [['projects', 'ok']], 'no loop, no backup');
+    assert.ok(!fs.lstatSync(path.join(main, 'projects')).isSymbolicLink(), 'the real folder stays real');
+    assert.ok(!fs.existsSync(path.join(main, 'projects.bak')));
+    assert.deepEqual(checkLinks(newMain, main, ['projects']).map((h) => h.state), ['ok']);
+  } finally {
+    done();
+  }
+});
+
+test('a link that points somewhere else is replaced without a backup', () => {
+  const { tmp, main, work, done } = setup();
+  try {
+    const oldMain = path.join(tmp, '.claude-old');
+    fs.mkdirSync(path.join(oldMain, 'projects'), { recursive: true });
+    fs.writeFileSync(path.join(oldMain, 'projects', 'keep.txt'), 'old data');
+    fs.mkdirSync(work, { recursive: true });
+    fs.symlinkSync(path.join(oldMain, 'projects'), path.join(work, 'projects'), 'junction');
+
+    const res = linkShared(main, work, ['projects']);
+    assert.equal(res[0].status, 'linked', JSON.stringify(res));
+    assert.ok(fs.existsSync(path.join(work, 'projects', 'p1')), 'now points at the new main');
+    assert.ok(!fs.existsSync(path.join(work, 'projects.bak')), 'a link is not backed up');
+    assert.equal(fs.readFileSync(path.join(oldMain, 'projects', 'keep.txt'), 'utf8'), 'old data', 'the old data is untouched');
+    assert.equal(mainDirOf([{ label: 'Main', configDir: main }]), main);
+  } finally {
+    done();
   }
 });

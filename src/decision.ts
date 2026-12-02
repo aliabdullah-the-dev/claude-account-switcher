@@ -8,10 +8,16 @@ export interface StartupInput {
   activeLabel: string | undefined;
   mode: StartupPromptMode;
   choice: ProjectChoice | undefined;
-  /** The user answered the prompt in the last few seconds (a reload we caused). */
+  /**
+   * No need to ask: the prompt was already shown or the account was chosen by hand for this project in this
+   * VS Code session, or the user answered and this is the first start since (usually the reload we caused).
+   */
   answeredRecently: boolean;
-  /** We already auto-applied an account for this project in the last few seconds. */
-  appliedRecently: boolean;
+  /**
+   * The saved account was already applied for this project and has not been seen active since.
+   * Cleared as soon as the account shows up active, so this does not depend on how long a reload takes.
+   */
+  applyPending: boolean;
   /** The welcome message was just shown, so do not stack another dialog on top. */
   onboardingJustShown: boolean;
 }
@@ -38,7 +44,7 @@ export function decideStartup(i: StartupInput): StartupDecision {
     if (i.activeLabel === i.choice.account) {
       return { action: 'none', reason: 'saved account already active' };
     }
-    if (i.appliedRecently) {
+    if (i.applyPending) {
       return { action: 'loop-guard', account: i.choice.account };
     }
     return { action: 'apply', account: i.choice.account };
@@ -48,7 +54,7 @@ export function decideStartup(i: StartupInput): StartupDecision {
     return { action: 'none', reason: 'startup prompt is turned off' };
   }
   if (i.answeredRecently) {
-    return { action: 'none', reason: 'already answered a moment ago' };
+    return { action: 'none', reason: 'already asked or answered in this VS Code session' };
   }
   if (i.onboardingJustShown) {
     return { action: 'none', reason: 'first run, onboarding shown instead' };

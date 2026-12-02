@@ -8,6 +8,8 @@ export interface Account {
   label: string;
   /** Claude config folder. Empty string means the default folder (~/.claude). */
   configDir: string;
+  /** The account the others link their shared items to. At most one account should set it. */
+  main?: boolean;
 }
 
 export interface EnvVar {
@@ -60,22 +62,60 @@ export function applyAccount(env: readonly EnvVar[] | undefined, dir: string): E
   return rest;
 }
 
+/** Claude Code's own default folder, used when CLAUDE_CONFIG_DIR is not set. */
+export function defaultDir(home: string = os.homedir()): string {
+  return path.join(home, '.claude');
+}
+
+/** The real folder an account uses. An empty configDir means the default folder. */
+export function accountFolder(a: Account, home: string = os.homedir()): string {
+  return a.configDir ? expand(a.configDir, home) : defaultDir(home);
+}
+
+/**
+ * The value to write into CLAUDE_CONFIG_DIR for an account, or '' to leave the variable out.
+ * The default folder always gets '', even when written out as ${home}/.claude: with the variable set,
+ * Claude Code looks for its login file inside that folder instead of ~/.claude.json, and the account looks signed out.
+ */
+export function envDirFor(a: Account, home: string = os.homedir()): string {
+  const folder = accountFolder(a, home);
+  return sameDir(folder, defaultDir(home)) ? '' : folder;
+}
+
 /** Finds which configured account matches the effective environment, if any. */
 export function findActive(
   accounts: readonly Account[],
   env: readonly EnvVar[] | undefined,
   home: string = os.homedir()
 ): Account | undefined {
-  const cur = currentDir(env);
-  if (!cur) {
-    return accounts.find((a) => !a.configDir);
-  }
-  return accounts.find((a) => a.configDir && sameDir(expand(a.configDir, home), cur));
+  const cur = currentDir(env) || defaultDir(home);
+  const matches = accounts.filter((a) => sameDir(accountFolder(a, home), cur));
+  // Prefer the account written as an empty configDir when two describe the default folder.
+  return matches.find((a) => !a.configDir) ?? matches[0];
 }
 
-/** The folder every other account links its shared items to. */
-export function mainDir(home: string = os.homedir()): string {
-  return path.join(home, '.claude');
+/**
+ * The account every other account links its shared items to: the one marked main, else the one on
+ * the default folder, else the first one.
+ */
+export function mainAccount(accounts: readonly Account[], home: string = os.homedir()): Account | undefined {
+  return (
+    accounts.find((a) => a.main) ??
+    accounts.find((a) => sameDir(accountFolder(a, home), defaultDir(home))) ??
+    accounts[0]
+  );
+}
+
+/** The folder of the main account, or the default folder when no accounts are configured. */
+export function mainDir(accounts: readonly Account[] = [], home: string = os.homedir()): string {
+  const main = mainAccount(accounts, home);
+  return main ? accountFolder(main, home) : defaultDir(home);
+}
+
+/** True when this account is the main account. */
+export function isMain(a: Account, accounts: readonly Account[], home: string = os.homedir()): boolean {
+  const main = mainAccount(accounts, home);
+  return !!main && sameDir(accountFolder(main, home), accountFolder(a, home));
 }
 
 /** Best effort: the signed-in email for an account folder, or ''. */
@@ -102,7 +142,7 @@ export function sanitizeAccounts(raw: unknown): Account[] {
     if (!item || typeof item !== 'object') {
       continue;
     }
-    const { label, configDir } = item as { label?: unknown; configDir?: unknown };
+    const { label, configDir, main } = item as { label?: unknown; configDir?: unknown; main?: unknown };
     if (typeof label !== 'string' || !label.trim() || typeof configDir !== 'string') {
       continue;
     }
@@ -111,7 +151,11 @@ export function sanitizeAccounts(raw: unknown): Account[] {
       continue;
     }
     seen.add(key);
-    out.push({ label: label.trim(), configDir: configDir.trim() });
+    const acct: Account = { label: label.trim(), configDir: configDir.trim() };
+    if (main === true && !out.some((a) => a.main)) {
+      acct.main = true; // only the first account marked main counts
+    }
+    out.push(acct);
   }
   return out;
 }
@@ -148,10 +192,10 @@ export function validateConfigDir(
   if (!path.isAbsolute(dir)) {
     return 'Use a full path, for example ${home}/.claude-client.';
   }
-  if (sameDir(dir, mainDir(home))) {
-    return 'That is the main Claude folder. Each account needs its own folder.';
+  if (sameDir(dir, defaultDir(home))) {
+    return 'That is the default Claude folder. An account for it uses an empty configDir. Each account needs its own folder.';
   }
-  if (existing.some((a) => a.configDir && sameDir(expand(a.configDir, home), dir))) {
+  if (existing.some((a) => sameDir(accountFolder(a, home), dir))) {
     return 'Another account already uses this folder. Each account needs its own folder.';
   }
   return undefined;

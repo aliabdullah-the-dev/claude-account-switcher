@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { slugify, validateConfigDir, validateLabel, applyAccount, currentDir, expand, findActive, readEmail, sanitizeAccounts } from '../src/accounts';
+import { slugify, validateConfigDir, validateLabel, applyAccount, currentDir, expand, findActive, readEmail, sanitizeAccounts, accountFolder, defaultDir, envDirFor, isMain, mainAccount, mainDir } from '../src/accounts';
 
 test('applyAccount keeps other variables and swaps ours', () => {
   const env = [
@@ -102,4 +102,48 @@ test('validateConfigDir', () => {
 test('slugify', () => {
   assert.equal(slugify('Client A'), 'client-a');
   assert.equal(slugify('  !!  '), 'account');
+});
+
+test('the default folder written out as ${home}/.claude is the same account as an empty configDir', () => {
+  const home = path.join(os.tmpdir(), 'cas-h');
+  const accts = [
+    { label: 'Main', configDir: '${home}/.claude' },
+    { label: 'Work', configDir: '${home}/.claude-work' },
+  ];
+  assert.equal(findActive(accts, [], home)?.label, 'Main', 'no variable means the default folder');
+  assert.equal(findActive(accts, [{ name: 'CLAUDE_CONFIG_DIR', value: path.join(home, '.claude') }], home)?.label, 'Main');
+  assert.equal(envDirFor(accts[0], home), '', 'never written as a variable');
+  assert.equal(envDirFor(accts[1], home), path.join(home, '.claude-work'));
+  assert.equal(accountFolder({ label: 'X', configDir: '' }, home), defaultDir(home));
+  const both = [{ label: 'Spelled', configDir: '${home}/.claude' }, { label: 'Empty', configDir: '' }];
+  assert.equal(findActive(both, [], home)?.label, 'Empty', 'an empty configDir wins a tie');
+});
+
+test('mainAccount: the flagged account, else the default folder, else the first', () => {
+  const home = path.join(os.tmpdir(), 'cas-h');
+  const flagged = [
+    { label: 'Main', configDir: '' },
+    { label: 'Personal', configDir: '${home}/.claude-personal', main: true },
+  ];
+  assert.equal(mainAccount(flagged, home)?.label, 'Personal');
+  assert.equal(mainDir(flagged, home), path.join(home, '.claude-personal'));
+  assert.ok(isMain(flagged[1], flagged, home));
+  assert.ok(!isMain(flagged[0], flagged, home));
+
+  assert.equal(mainAccount([{ label: 'A', configDir: '${home}/.a' }, { label: 'Main', configDir: '' }], home)?.label, 'Main');
+  assert.equal(mainAccount([{ label: 'A', configDir: '${home}/.a' }, { label: 'B', configDir: '${home}/.b' }], home)?.label, 'A');
+  assert.equal(mainDir([], home), defaultDir(home));
+});
+
+test('sanitizeAccounts keeps only the first account marked main', () => {
+  const out = sanitizeAccounts([
+    { label: 'A', configDir: '/a', main: true },
+    { label: 'B', configDir: '/b', main: true },
+    { label: 'C', configDir: '/c', main: 'yes' },
+  ]);
+  assert.deepEqual(out, [
+    { label: 'A', configDir: '/a', main: true },
+    { label: 'B', configDir: '/b' },
+    { label: 'C', configDir: '/c' },
+  ]);
 });

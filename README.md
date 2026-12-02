@@ -7,19 +7,19 @@ The Claude Code extension keeps your login, history and project memory in one co
 ## Features
 
 - **Status bar switcher.** Shows the active account, with a pin icon when the project has a saved account.
-- **Ask at startup.** When a project opens with no saved account, a picker asks which one to use:
-  - *Use now* switches for this time only.
+- **Ask at startup.** When a project opens with no saved account, a picker asks which one to use. It asks at most once per project each time VS Code starts: reloading the window does not bring it back, and switching from the status bar counts as your answer.
+  - *Use now* switches for this time only. If you pick the same account this way twice in a row for a project, you are offered to save it.
   - *Always use X here* saves the account for the project and never asks again.
   - *Never ask in this project* keeps the active account and stops the prompt for that project.
   - *Stop asking at startup* turns the prompt off everywhere. Saved project choices still apply.
 - **Saved choices per project.** Change or forget one with **Claude Accounts: Saved Account for This Project**.
-- **Choose where the account is stored.** *Global* (default) shares one account across all windows. *Per project* stores it in each project's `.vscode/settings.json`, but only works if your Claude Code extension accepts workspace-level settings, and many versions refuse them. If yours does, the extension falls back to global, remembers the refusal for that Claude Code version, tells you once, and offers to switch to global mode. In per project mode the settings file is added to `.git/info/exclude` when this extension creates it, so it is never committed.
-- **Shared data.** One command links `projects`, `commands`, `skills`, `agents`, `CLAUDE.md` and `settings.json` from your main folder into each other account. Existing copies are renamed to `.bak`. Login files are never linked.
+- **Choose where the account is stored.** *Global* (default) shares one account across all windows. *Per project* stores it in each project's `.vscode/settings.json`, but only works if your Claude Code extension accepts workspace-level settings, and many versions refuse them. If yours does not, the extension falls back to global, remembers the refusal for that Claude Code version, tells you once, and offers to switch to global mode. In per project mode the settings file is added to `.git/info/exclude` when this extension creates it, so it is never committed.
+- **Shared data.** One command links `projects`, `commands`, `skills`, `agents`, `CLAUDE.md` and `settings.json` from your main account into each other account. Existing copies are renamed to `.bak`. Login files are never linked.
 - **Windows onboarding.** A setup walkthrough checks whether Developer Mode is on, opens the Windows setting for you, and guides you through accounts, linking, sign in and startup behaviour.
 
 ## Two windows on two accounts
 
-In global mode a switch changes every window. If your Claude Code version refuses per project settings, use **VS Code Profiles** instead, because each profile has its own user settings:
+In global mode a switch changes every window. When a project opens and its saved account would switch every window while Claude is open in another window on a different account, you are asked first and can keep the current account. If your Claude Code version refuses per project settings, use **VS Code Profiles** instead, because each profile has its own user settings:
 
 1. Gear icon > Profiles > Create Profile. Name it "Work" and copy from your default profile.
 2. In a window on the Work profile, switch to Work from the status bar. Keep `claudeAccounts.settingsScope` on `global`.
@@ -59,13 +59,27 @@ Run **Claude Accounts: Add Account**. The wizard names the account, creates its 
 
 Things linking cannot share: connectors (they follow the claude.ai login) and MCP servers added with `claude mcp add` at user scope (they live in `.claude.json`). Add those again in each account, or put them in a project `.mcp.json`.
 
+## The main account
+
+The other accounts link their shared items to the main account. By default that is the account on the default folder (`~/.claude`, written as an empty `configDir`). To use another account, add `"main": true` to it in `claudeAccounts.accounts`. If no account is on the default folder and none is marked, the first account is main.
+
+When the main account changes, the extension asks once whether to relink the other accounts to it. Links to the old main folder are replaced, real files in the way are renamed to `.bak`, and items that already share the same data (for example when a linked account becomes main) are left alone. If you postpone it, the link check offers a repair later.
+
+The account on the default folder never gets `CLAUDE_CONFIG_DIR` written, even if you write its folder out as `${home}/.claude`. With the variable set, Claude Code looks for its login inside that folder and the account would look signed out.
+
 ## Choosing items with caveats
 
 Linking shows a tick list for `plugins`, `history.jsonl` and `paste-cache`. Items that are linked right now start ticked and say "Linked now (your selection)", the others say "Not linked (default)". Unticking a linked item removes its link, and the shared data stays in the main folder.
 
 ## Warning when Claude is working
 
-Switching accounts changes the setting for every window, and the reload stops running chats. Before switching, the extension looks at the running Claude Code processes in each account folder and warns if any is working or waiting for you. You can cancel, wait for it to finish, or choose Switch Anyway. Turn this off with `claudeAccounts.warnWhenClaudeBusy`. The check relies on files Claude Code keeps in each account's `sessions` folder, which are not a documented interface and may change between versions.
+Switching accounts changes the setting for every window, and the reload stops running chats. Before switching, the extension looks at the running Claude Code processes in each account folder and warns if any is working or waiting for you. You can cancel, wait for it to finish, or choose Switch Anyway. Turn this off with `claudeAccounts.warnWhenClaudeBusy`.
+
+## Warning about other windows
+
+When a project opens and its account would be applied globally (global mode, or per project mode refused by your Claude Code version), the switch reaches every VS Code window. If Claude chats are open in other windows on a different account, even idle ones, the extension names them and asks before switching. *Switch All Windows* goes ahead, dismissing keeps the current account, and *Two windows, two accounts* opens the Profiles guide. Chats in the window being opened and Claude sessions started in a terminal are not counted, because the setting does not affect them. Turn this off with `claudeAccounts.warnOtherWindows`.
+
+Both checks rely on files Claude Code keeps in each account's `sessions` folder, which are not a documented interface and may change between versions.
 
 ## Link check
 
@@ -75,18 +89,23 @@ The extension remembers what it linked and checks at startup that each item is s
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `claudeAccounts.accounts` | Main (`~/.claude`), Work (`~/.claude-work`) | Accounts and their config folders. Labels must be unique. |
+| `claudeAccounts.accounts` | Main (`~/.claude`), Work (`~/.claude-work`) | Accounts and their config folders. Labels must be unique. Add `"main": true` to one account to make it the main account. User settings only. |
 | `claudeAccounts.startupPrompt` | `ask` | `ask` or `never`. Saved project choices always apply. |
-| `claudeAccounts.settingsScope` | `global` | `global` or `workspace`. Workspace lets two windows use two accounts at once. |
+| `claudeAccounts.settingsScope` | `global` | `global` or `workspace`. Workspace lets two windows use two accounts at once, if your Claude Code version accepts it. User settings only. |
 | `claudeAccounts.excludeFromGit` | `true` | In workspace mode, add the created `.vscode/settings.json` to `.git/info/exclude`. |
 | `claudeAccounts.reloadAfterSwitch` | `ask` | After a status bar switch: `ask` (notification with a Reload button), `always` (reload automatically, which interrupts a streaming reply) or `never`. The status bar marks a pending reload in every mode. |
 | `claudeAccounts.autoReload` | `true` | At startup only: reload automatically after a saved account is applied. |
 | `claudeAccounts.showStatusBar` | `true` | Show the status bar item. |
-| `claudeAccounts.sharedItems` | projects, file-history, commands, skills, agents, rules, output-styles, workflows, themes, agent-memory, hooks, scripts, plans, tasks, CLAUDE.md, settings.json, keybindings.json, plugins, history.jsonl, paste-cache | What gets linked between accounts. |
+| `claudeAccounts.sharedItems` | projects, file-history, commands, skills, agents, rules, output-styles, workflows, themes, agent-memory, hooks, scripts, plans, tasks, CLAUDE.md, settings.json, keybindings.json, plugins, history.jsonl, paste-cache | What gets linked between accounts. User settings only. |
+| `claudeAccounts.verifyLinks` | `true` | At startup, check that shared items are still linked and offer a repair. |
+| `claudeAccounts.warnWhenClaudeBusy` | `true` | Before switching, warn if Claude is working or waiting for you in any window. |
+| `claudeAccounts.warnOtherWindows` | `true` | Before a startup switch that reaches every window, ask if Claude is open in other windows on a different account. |
+
+The settings marked *User settings only* are ignored in a project's `.vscode/settings.json`, so a cloned repository cannot change which folders are used as accounts or linked.
 
 ## Commands
 
-All are under the **Claude Accounts** category in the command palette: Switch Account, Choose Account for This Project, Saved Account for This Project, Configure Startup Prompt, Choose Where the Account Is Stored, Two Windows Two Accounts (Profiles Guide), Link Shared Folders to an Account, Open Terminal as Account, Check Windows Developer Mode, Open Windows Developer Settings, Open Extension Settings, Open Setup Walkthrough.
+All are under the **Claude Accounts** category in the command palette: Add Account, Switch Account, Choose Account for This Project, Saved Account for This Project, Configure Startup Prompt, Choose Where the Account Is Stored, Two Windows Two Accounts (Profiles Guide), Link Shared Folders to an Account, Verify Shared Links, Open Terminal as Account, Check Windows Developer Mode, Open Windows Developer Settings, Open Extension Settings, Open Setup Walkthrough.
 
 ## How it works
 
@@ -94,11 +113,11 @@ Switching writes `CLAUDE_CONFIG_DIR` into your user-level `claudeCode.environmen
 
 ## Limitations
 
-- In global mode the setting is shared, so two windows cannot reliably use different accounts. Use per project mode for that.
+- In global mode the setting is shared, so two windows cannot reliably use different accounts. Use VS Code Profiles for that (see *Two windows on two accounts*), or per project mode if your Claude Code version accepts it.
 - Per project mode depends on the Claude Code extension accepting workspace-level settings. It was refused on at least one tested version. Run `npm run test:integration` or follow `TESTING.md` section D to check yours, or use VS Code Profiles as described above.
 - After a switch, the Claude panel picks up the new account right away, but chats that were already open keep the previous account until the window reloads. If that account has no login, they report "Not logged in". The status bar shows a reload marker until you reload, and the `claudeAccounts.reloadAfterSwitch` setting chooses whether to be asked (default), reload automatically, or never be prompted.
 - A `CLAUDE_CONFIG_DIR` set in a workspace's `.vscode/settings.json` overrides this extension. You get a warning when that happens.
-- If another extension or settings sync keeps resetting `claudeCode.environmentVariables`, startup stops after one attempt and tells you, instead of reloading in a loop.
+- If another extension or settings sync keeps resetting `claudeCode.environmentVariables`, startup stops after one attempt and tells you, instead of reloading in a loop. This does not depend on how long the reload takes. The next reload after the warning tries once more.
 - How fully the Claude Code extension honours `CLAUDE_CONFIG_DIR` depends on its version. Check the account shown in its sign-in panel after switching.
 - Remote sessions (SSH, WSL, containers) are untested. Paths are resolved on the machine where the extension runs.
 - If one login is a company seat, shared history and memory carry project details across both accounts. Check your employer's policy.

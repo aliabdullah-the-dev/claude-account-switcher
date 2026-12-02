@@ -70,6 +70,15 @@ function pointsTo(linkPath: string, target: string): boolean {
   }
 }
 
+/** Removes a symlink or a Windows folder junction. Never touches what it points to. */
+function removeLink(p: string): void {
+  try {
+    fs.unlinkSync(p);
+  } catch {
+    fs.rmdirSync(p); // a Windows junction to a folder is removed this way
+  }
+}
+
 function isSafeItemName(item: string): boolean {
   return (
     item.length > 0 &&
@@ -129,13 +138,18 @@ export function linkShared(mainPath: string, targetPath: string, items: readonly
           continue;
         }
       }
-      if (isLink(dst) && pointsTo(dst, src)) {
-        results.push({ item, status: 'ok', detail: 'Already linked.' });
+      // Same data on both sides already: a link here to the main folder, or (after the main account
+      // changed) the main folder's item is itself a link to this one. Linking again would make a loop.
+      if (pointsTo(dst, src)) {
+        results.push({ item, status: 'ok', detail: isLink(dst) ? 'Already linked.' : 'Already the same data.' });
         continue;
       }
 
       let backup: string | undefined;
-      if (exists(dst)) {
+      if (isLink(dst)) {
+        // A link to somewhere else, for example the old main folder. It holds no data, so replace it.
+        removeLink(dst);
+      } else if (exists(dst)) {
         backup = freeBackupName(dst);
         try {
           fs.renameSync(dst, backup);
@@ -197,7 +211,7 @@ export function checkLinks(mainPath: string, targetPath: string, items: readonly
       if (!exists(dst)) {
         return { item, state: 'missing' as const };
       }
-      return { item, state: isLink(dst) && pointsTo(dst, src) ? ('ok' as const) : ('replaced' as const) };
+      return { item, state: pointsTo(dst, src) ? ('ok' as const) : ('replaced' as const) };
     });
 }
 
@@ -222,11 +236,7 @@ export function unlinkShared(targetPath: string, items: readonly string[]): Link
       continue;
     }
     try {
-      try {
-        fs.unlinkSync(dst);
-      } catch {
-        fs.rmdirSync(dst); // a Windows junction to a folder is removed this way
-      }
+      removeLink(dst);
       const bak = `${dst}.bak`;
       let detail = 'Link removed.';
       if (exists(bak) && !exists(dst)) {

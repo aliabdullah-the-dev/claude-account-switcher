@@ -1,369 +1,381 @@
 {
-  "name": "claude-account-switcher",
-  "displayName": "Claude Account Switcher",
-  "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-  "version": "1.5.0",
-  "publisher": "ali-abdullah",
-  "author": {
-    "name": "Ali Abdullah"
-  },
-  "license": "MIT",
-  "icon": "media/icon.png",
-  "engines": {
-    "vscode": "^1.80.0"
-  },
-  "categories": [
-    "Other"
-  ],
-  "keywords": [
-    "claude",
-    "claude code",
-    "anthropic",
-    "accounts",
-    "switcher",
-    "multi-account"
-  ],
-  "extensionKind": [
-    "workspace"
-  ],
-  "activationEvents": [
-    "onStartupFinished"
-  ],
-  "main": "./dist/extension.js",
-  "capabilities": {
-    "untrustedWorkspaces": {
-      "supported": true
-    }
-  },
-  "contributes": {
-    "commands": [
-      {
-        "command": "claudeAccounts.addAccount",
-        "title": "Add Account",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.switch",
-        "title": "Switch Account",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.askNow",
-        "title": "Choose Account for This Project",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.projectSettings",
-        "title": "Saved Account for This Project",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.configureStartup",
-        "title": "Configure Startup Prompt",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.configureScope",
-        "title": "Choose Where the Account Is Stored",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.linkShared",
-        "title": "Link Shared Folders to an Account",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.openTerminal",
-        "title": "Open Terminal as Account",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.checkSymlinks",
-        "title": "Check Windows Developer Mode",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.openDevSettings",
-        "title": "Open Windows Developer Settings",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.openSettings",
-        "title": "Open Extension Settings",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.openOnboarding",
-        "title": "Open Setup Walkthrough",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.openProfileGuide",
-        "title": "Two Windows, Two Accounts (Profiles Guide)",
-        "category": "Claude Accounts"
-      },
-      {
-        "command": "claudeAccounts.verifyLinks",
-        "title": "Verify Shared Links",
-        "category": "Claude Accounts"
-      }
-    ],
-    "configuration": {
-      "title": "Claude Account Switcher",
-      "properties": {
-        "claudeAccounts.accounts": {
-          "type": "array",
-          "order": 1,
-          "markdownDescription": "Accounts you can switch between. Each account needs its own folder so each keeps its own login. An empty `configDir` means the default Claude folder (`~/.claude`). `${home}` and a leading `~` are expanded. Labels must be unique.",
-          "default": [
-            {
-              "label": "Main",
-              "configDir": ""
-            },
-            {
-              "label": "Work",
-              "configDir": "${home}/.claude-work"
-            }
-          ],
-          "items": {
-            "type": "object",
-            "properties": {
-              "label": {
-                "type": "string",
-                "description": "Name shown in the status bar and pickers."
-              },
-              "configDir": {
-                "type": "string",
-                "description": "Claude config folder for this account. Leave empty for the default (~/.claude)."
-              }
-            },
-            "required": [
-              "label",
-              "configDir"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "claudeAccounts.startupPrompt": {
-          "type": "string",
-          "order": 2,
-          "enum": [
-            "ask",
-            "never"
-          ],
-          "enumDescriptions": [
-            "When a project has no saved account, ask which account to use as the window opens.",
-            "Never ask at startup. Projects with a saved account are still switched automatically."
-          ],
-          "default": "ask",
-          "markdownDescription": "Whether to ask which account to use when a project opens. A choice saved for a project is always respected and never asked again."
-        },
-        "claudeAccounts.settingsScope": {
-          "type": "string",
-          "order": 3,
-          "enum": [
-            "global",
-            "workspace"
-          ],
-          "enumDescriptions": [
-            "Store the account in your user settings. All windows share it, so use one account at a time.",
-            "Store the account in each project's .vscode/settings.json, so two windows can use different accounts at the same time."
-          ],
-          "default": "global",
-          "markdownDescription": "Where the selected account is stored. `workspace` stores it per project, which only works if your Claude Code extension accepts workspace-level `claudeCode.environmentVariables`. Many versions refuse it. When refused, the extension falls back to `global`, remembers the refusal for that Claude Code version, and tells you once. To run two windows on two accounts, use VS Code Profiles with `global` (see the walkthrough)."
-        },
-        "claudeAccounts.reloadAfterSwitch": {
-          "type": "string",
-          "enum": [
-            "ask",
-            "always",
-            "never"
-          ],
-          "enumDescriptions": [
-            "After a switch, show a notification with a Reload Window button, and mark the status bar until you reload.",
-            "Reload the window automatically after a switch. This interrupts a reply that is still streaming.",
-            "Never prompt. The status bar still shows a reload marker."
-          ],
-          "default": "ask",
-          "markdownDescription": "What to do after you switch accounts from the status bar. Claude chats that were already open keep the previous account until the window reloads, and report \"Not logged in\" if that account has no login. A new window never has this problem.",
-          "order": 4
-        },
-        "claudeAccounts.excludeFromGit": {
-          "type": "boolean",
-          "order": 5,
-          "default": true,
-          "markdownDescription": "In `workspace` mode, when this extension creates `.vscode/settings.json`, add it to `.git/info/exclude` so it is never committed. Your `.gitignore` is not touched."
-        },
-        "claudeAccounts.autoReload": {
-          "type": "boolean",
-          "order": 6,
-          "default": true,
-          "markdownDescription": "At startup only: when a project's saved account differs from the active one, reload the window automatically. Turn off to get the `reloadAfterSwitch` behavior instead."
-        },
-        "claudeAccounts.showStatusBar": {
-          "type": "boolean",
-          "order": 7,
-          "default": true,
-          "description": "Show the account switcher in the status bar."
-        },
-        "claudeAccounts.sharedItems": {
-          "type": "array",
-          "order": 8,
-          "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. `plugins`, `history.jsonl` and `paste-cache` have caveats: linking shows a tick list with the reason for each. Login files (`.credentials.json`, `.claude.json`) are never linked. Run Link Shared Folders again after changing this.",
-          "default": [
-            "projects",
-            "file-history",
-            "commands",
-            "skills",
-            "agents",
-            "rules",
-            "output-styles",
-            "workflows",
-            "themes",
-            "agent-memory",
-            "hooks",
-            "scripts",
-            "plans",
-            "tasks",
-            "CLAUDE.md",
-            "settings.json",
-            "keybindings.json",
-            "plugins",
-            "history.jsonl",
-            "paste-cache"
-          ],
-          "items": {
-            "type": "string"
-          }
-        },
-        "claudeAccounts.verifyLinks": {
-          "type": "boolean",
-          "default": true,
-          "description": "At startup, check that shared items are still linked and offer to repair any that Claude Code replaced with a normal file (for example history.jsonl after claude purge)."
-        },
-        "claudeAccounts.warnWhenClaudeBusy": {
-          "type": "boolean",
-          "default": true,
-          "description": "Before switching accounts, warn if Claude Code is working or waiting for you in any window, and let you cancel. Switching changes the account for every window, and the reload stops running chats."
-        }
-      }
+    "name": "claude-account-switcher",
+    "displayName": "Claude Account Switcher",
+    "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
+    "version": "1.6.2",
+    "publisher": "ali-abdullah",
+    "author": {
+        "name": "Ali Abdullah"
     },
-    "walkthroughs": [
-      {
-        "id": "claudeAccounts.setup",
-        "title": "Set up Claude Account Switcher",
-        "description": "Use more than one Claude plan in VS Code without losing projects, memory or settings.",
-        "steps": [
-          {
-            "id": "devmode",
-            "title": "Turn on Developer Mode (Windows)",
-            "description": "Windows only allows file links when Developer Mode is on. This is what lets accounts share CLAUDE.md and settings.\n[Open Developer Settings](command:claudeAccounts.openDevSettings)\n[Check my setup](command:claudeAccounts.checkSymlinks)",
-            "media": {
-              "markdown": "media/walkthrough/devmode.md"
+    "license": "MIT",
+    "icon": "media/icon.png",
+    "engines": {
+        "vscode": "^1.80.0"
+    },
+    "categories": [
+        "Other"
+    ],
+    "keywords": [
+        "claude",
+        "claude code",
+        "anthropic",
+        "accounts",
+        "switcher",
+        "multi-account"
+    ],
+    "extensionKind": [
+        "workspace"
+    ],
+    "activationEvents": [
+        "onStartupFinished"
+    ],
+    "main": "./dist/extension.js",
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": true
+        }
+    },
+    "contributes": {
+        "commands": [
+            {
+                "command": "claudeAccounts.addAccount",
+                "title": "Add Account",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onCommand:claudeAccounts.checkSymlinks"
-            ]
-          },
-          {
-            "id": "settings",
-            "title": "Review your accounts and settings",
-            "description": "Name your accounts and choose where each keeps its login. Check the startup prompt setting while you are there.\n[Open extension settings](command:claudeAccounts.openSettings)",
-            "media": {
-              "markdown": "media/walkthrough/settings.md"
+            {
+                "command": "claudeAccounts.switch",
+                "title": "Switch Account",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onCommand:claudeAccounts.openSettings"
-            ]
-          },
-          {
-            "id": "login",
-            "title": "Sign in to your other account",
-            "description": "Switch to the other account from the status bar, then sign in from the Claude panel. Do this before linking, and do not start a chat in that account yet.\n[Switch account](command:claudeAccounts.switch)\n[Or sign in from a terminal](command:claudeAccounts.openTerminal)",
-            "media": {
-              "markdown": "media/walkthrough/login.md"
+            {
+                "command": "claudeAccounts.askNow",
+                "title": "Choose Account for This Project",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onCommand:claudeAccounts.switch",
-              "onCommand:claudeAccounts.openTerminal"
-            ]
-          },
-          {
-            "id": "link",
-            "title": "Link shared folders",
-            "description": "Now that the account works, point it at the same history, project memory and customizations as your main one. Reload the window first so no open chat is using the new account.\n[Link shared folders](command:claudeAccounts.linkShared)",
-            "media": {
-              "markdown": "media/walkthrough/link.md"
+            {
+                "command": "claudeAccounts.projectSettings",
+                "title": "Saved Account for This Project",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onCommand:claudeAccounts.linkShared"
-            ]
-          },
-          {
-            "id": "scope",
-            "title": "Choose where the account is stored",
-            "description": "Global is simplest. Per project needs a Claude Code version that accepts workspace-level settings, and many do not.\n[Choose where the account is stored](command:claudeAccounts.configureScope)",
-            "media": {
-              "markdown": "media/walkthrough/scope.md"
+            {
+                "command": "claudeAccounts.configureStartup",
+                "title": "Configure Startup Prompt",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onCommand:claudeAccounts.configureScope"
-            ]
-          },
-          {
-            "id": "profiles",
-            "title": "Two windows, two accounts (optional)",
-            "description": "If per project storage is refused, use one VS Code Profile per account. Each profile has its own user settings, so a switch only affects windows on that profile.\n[Create a profile](command:workbench.profiles.actions.createProfile)",
-            "media": {
-              "markdown": "media/walkthrough/profiles.md"
+            {
+                "command": "claudeAccounts.configureScope",
+                "title": "Choose Where the Account Is Stored",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onStepSelected"
-            ]
-          },
-          {
-            "id": "startup",
-            "title": "Choose how startup works",
-            "description": "Decide whether VS Code asks which account to use when a project opens, and save a choice per project so you are never asked twice.\n[Configure startup prompt](command:claudeAccounts.configureStartup)",
-            "media": {
-              "markdown": "media/walkthrough/startup.md"
+            {
+                "command": "claudeAccounts.linkShared",
+                "title": "Link Shared Folders to an Account",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onCommand:claudeAccounts.configureStartup"
-            ]
-          },
-          {
-            "id": "addaccount",
-            "title": "Add more accounts (optional)",
-            "description": "Need a third account? The wizard names it, creates its folder, switches to it, helps you sign in and then links the shared folders.\n[Add account](command:claudeAccounts.addAccount)",
-            "media": {
-              "markdown": "media/walkthrough/addaccount.md"
+            {
+                "command": "claudeAccounts.openTerminal",
+                "title": "Open Terminal as Account",
+                "category": "Claude Accounts"
             },
-            "completionEvents": [
-              "onCommand:claudeAccounts.addAccount"
-            ]
-          }
+            {
+                "command": "claudeAccounts.checkSymlinks",
+                "title": "Check Windows Developer Mode",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.openDevSettings",
+                "title": "Open Windows Developer Settings",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.openSettings",
+                "title": "Open Extension Settings",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.openOnboarding",
+                "title": "Open Setup Walkthrough",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.openProfileGuide",
+                "title": "Two Windows, Two Accounts (Profiles Guide)",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.verifyLinks",
+                "title": "Verify Shared Links",
+                "category": "Claude Accounts"
+            }
+        ],
+        "configuration": {
+            "title": "Claude Account Switcher",
+            "properties": {
+                "claudeAccounts.accounts": {
+                    "scope": "machine",
+                    "type": "array",
+                    "order": 1,
+                    "markdownDescription": "Accounts you can switch between. Each account needs its own folder so each keeps its own login. An empty `configDir` means the default Claude folder (`~/.claude`). `${home}` and a leading `~` are expanded. Labels must be unique. The other accounts link their shared items to the main account: the one with `\"main\": true`, else the one on the default folder, else the first one.",
+                    "default": [
+                        {
+                            "label": "Main",
+                            "configDir": ""
+                        },
+                        {
+                            "label": "Work",
+                            "configDir": "${home}/.claude-work"
+                        }
+                    ],
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {
+                                "type": "string",
+                                "description": "Name shown in the status bar and pickers."
+                            },
+                            "configDir": {
+                                "type": "string",
+                                "description": "Claude config folder for this account. Leave empty for the default (~/.claude)."
+                            },
+                            "main": {
+                                "type": "boolean",
+                                "description": "Make this the main account, the one the others link their shared history, memory and settings to. Set it on one account only. Without it, the account on the default folder is main."
+                            }
+                        },
+                        "required": [
+                            "label",
+                            "configDir"
+                        ],
+                        "additionalProperties": false
+                    }
+                },
+                "claudeAccounts.startupPrompt": {
+                    "type": "string",
+                    "order": 2,
+                    "enum": [
+                        "ask",
+                        "never"
+                    ],
+                    "enumDescriptions": [
+                        "When a project has no saved account, ask which account to use as the window opens.",
+                        "Never ask at startup. Projects with a saved account are still switched automatically."
+                    ],
+                    "default": "ask",
+                    "markdownDescription": "Whether to ask which account to use when a project opens. A choice saved for a project is always respected and never asked again."
+                },
+                "claudeAccounts.settingsScope": {
+                    "scope": "machine",
+                    "type": "string",
+                    "order": 3,
+                    "enum": [
+                        "global",
+                        "workspace"
+                    ],
+                    "enumDescriptions": [
+                        "Store the account in your user settings. All windows share it, so use one account at a time.",
+                        "Store the account in each project's .vscode/settings.json, so two windows can use different accounts at the same time."
+                    ],
+                    "default": "global",
+                    "markdownDescription": "Where the selected account is stored. `workspace` stores it per project, which only works if your Claude Code extension accepts workspace-level `claudeCode.environmentVariables`. Many versions refuse it. When refused, the extension falls back to `global`, remembers the refusal for that Claude Code version, and tells you once. To run two windows on two accounts, use VS Code Profiles with `global` (see the walkthrough)."
+                },
+                "claudeAccounts.reloadAfterSwitch": {
+                    "type": "string",
+                    "enum": [
+                        "ask",
+                        "always",
+                        "never"
+                    ],
+                    "enumDescriptions": [
+                        "After a switch, show a notification with a Reload Window button, and mark the status bar until you reload.",
+                        "Reload the window automatically after a switch. This interrupts a reply that is still streaming.",
+                        "Never prompt. The status bar still shows a reload marker."
+                    ],
+                    "default": "ask",
+                    "markdownDescription": "What to do after you switch accounts from the status bar. Claude chats that were already open keep the previous account until the window reloads, and report \"Not logged in\" if that account has no login. A new window never has this problem.",
+                    "order": 4
+                },
+                "claudeAccounts.excludeFromGit": {
+                    "type": "boolean",
+                    "order": 5,
+                    "default": true,
+                    "markdownDescription": "In `workspace` mode, when this extension creates `.vscode/settings.json`, add it to `.git/info/exclude` so it is never committed. Your `.gitignore` is not touched."
+                },
+                "claudeAccounts.autoReload": {
+                    "type": "boolean",
+                    "order": 6,
+                    "default": true,
+                    "markdownDescription": "At startup only: when a project's saved account differs from the active one, reload the window automatically. Turn off to get the `reloadAfterSwitch` behavior instead."
+                },
+                "claudeAccounts.showStatusBar": {
+                    "type": "boolean",
+                    "order": 7,
+                    "default": true,
+                    "description": "Show the account switcher in the status bar."
+                },
+                "claudeAccounts.sharedItems": {
+                    "scope": "machine",
+                    "type": "array",
+                    "order": 8,
+                    "markdownDescription": "Items inside the Claude config folder that get linked to the main folder, so every account shares the same history, project memory and customizations. `plugins`, `history.jsonl` and `paste-cache` have caveats: linking shows a tick list with the reason for each. Login files (`.credentials.json`, `.claude.json`) are never linked. Run Link Shared Folders again after changing this.",
+                    "default": [
+                        "projects",
+                        "file-history",
+                        "commands",
+                        "skills",
+                        "agents",
+                        "rules",
+                        "output-styles",
+                        "workflows",
+                        "themes",
+                        "agent-memory",
+                        "hooks",
+                        "scripts",
+                        "plans",
+                        "tasks",
+                        "CLAUDE.md",
+                        "settings.json",
+                        "keybindings.json",
+                        "plugins",
+                        "history.jsonl",
+                        "paste-cache"
+                    ],
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "claudeAccounts.verifyLinks": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "At startup, check that shared items are still linked and offer to repair any that Claude Code replaced with a normal file (for example history.jsonl after claude purge)."
+                },
+                "claudeAccounts.warnWhenClaudeBusy": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Before switching accounts, warn if Claude Code is working or waiting for you in any window, and let you cancel. Switching changes the account for every window, and the reload stops running chats."
+                },
+                "claudeAccounts.warnOtherWindows": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "When a project opens and its account would be applied globally, ask first if Claude chats are open in other VS Code windows on a different account, because the switch changes every window. Offers the VS Code Profiles guide for keeping separate accounts in separate windows."
+                }
+            }
+        },
+        "walkthroughs": [
+            {
+                "id": "claudeAccounts.setup",
+                "title": "Set up Claude Account Switcher",
+                "description": "Use more than one Claude plan in VS Code without losing projects, memory or settings.",
+                "steps": [
+                    {
+                        "id": "devmode",
+                        "title": "Turn on Developer Mode (Windows)",
+                        "description": "Windows only allows file links when Developer Mode is on. This is what lets accounts share CLAUDE.md and settings.\n[Open Developer Settings](command:claudeAccounts.openDevSettings)\n[Check my setup](command:claudeAccounts.checkSymlinks)",
+                        "media": {
+                            "markdown": "media/walkthrough/devmode.md"
+                        },
+                        "completionEvents": [
+                            "onCommand:claudeAccounts.checkSymlinks"
+                        ]
+                    },
+                    {
+                        "id": "settings",
+                        "title": "Review your accounts and settings",
+                        "description": "Name your accounts and choose where each keeps its login. Check the startup prompt setting while you are there.\n[Open extension settings](command:claudeAccounts.openSettings)",
+                        "media": {
+                            "markdown": "media/walkthrough/settings.md"
+                        },
+                        "completionEvents": [
+                            "onCommand:claudeAccounts.openSettings"
+                        ]
+                    },
+                    {
+                        "id": "login",
+                        "title": "Sign in to your other account",
+                        "description": "Switch to the other account from the status bar, then sign in from the Claude panel. Do this before linking, and do not start a chat in that account yet.\n[Switch account](command:claudeAccounts.switch)\n[Or sign in from a terminal](command:claudeAccounts.openTerminal)",
+                        "media": {
+                            "markdown": "media/walkthrough/login.md"
+                        },
+                        "completionEvents": [
+                            "onCommand:claudeAccounts.switch",
+                            "onCommand:claudeAccounts.openTerminal"
+                        ]
+                    },
+                    {
+                        "id": "link",
+                        "title": "Link shared folders",
+                        "description": "Now that the account works, point it at the same history, project memory and customizations as your main one. Reload the window first so no open chat is using the new account.\n[Link shared folders](command:claudeAccounts.linkShared)",
+                        "media": {
+                            "markdown": "media/walkthrough/link.md"
+                        },
+                        "completionEvents": [
+                            "onCommand:claudeAccounts.linkShared"
+                        ]
+                    },
+                    {
+                        "id": "scope",
+                        "title": "Choose where the account is stored",
+                        "description": "Global is simplest. Per project needs a Claude Code version that accepts workspace-level settings, and many do not.\n[Choose where the account is stored](command:claudeAccounts.configureScope)",
+                        "media": {
+                            "markdown": "media/walkthrough/scope.md"
+                        },
+                        "completionEvents": [
+                            "onCommand:claudeAccounts.configureScope"
+                        ]
+                    },
+                    {
+                        "id": "profiles",
+                        "title": "Two windows, two accounts (optional)",
+                        "description": "If per project storage is refused, use one VS Code Profile per account. Each profile has its own user settings, so a switch only affects windows on that profile.\n[Create a profile](command:workbench.profiles.actions.createProfile)",
+                        "media": {
+                            "markdown": "media/walkthrough/profiles.md"
+                        },
+                        "completionEvents": [
+                            "onStepSelected"
+                        ]
+                    },
+                    {
+                        "id": "startup",
+                        "title": "Choose how startup works",
+                        "description": "Decide whether VS Code asks which account to use when a project opens, and save a choice per project so you are never asked twice.\n[Configure startup prompt](command:claudeAccounts.configureStartup)",
+                        "media": {
+                            "markdown": "media/walkthrough/startup.md"
+                        },
+                        "completionEvents": [
+                            "onCommand:claudeAccounts.configureStartup"
+                        ]
+                    },
+                    {
+                        "id": "addaccount",
+                        "title": "Add more accounts (optional)",
+                        "description": "Need a third account? The wizard names it, creates its folder, switches to it, helps you sign in and then links the shared folders.\n[Add account](command:claudeAccounts.addAccount)",
+                        "media": {
+                            "markdown": "media/walkthrough/addaccount.md"
+                        },
+                        "completionEvents": [
+                            "onCommand:claudeAccounts.addAccount"
+                        ]
+                    }
+                ]
+            }
         ]
-      }
-    ]
-  },
-  "scripts": {
-    "typecheck": "tsc --noEmit -p .",
-    "build": "node esbuild.js",
-    "test": "tsc -p tsconfig.test.json && node --test out/test/*.test.js",
-    "vscode:prepublish": "node esbuild.js --production",
-    "package": "npm run typecheck && npm test && vsce package --no-dependencies --allow-missing-repository",
-    "test:integration": "npm run build && tsc -p tsconfig.test.json && node out/test/integration/runTest.js",
-    "test:all": "npm test && npm run test:integration"
-  },
-  "devDependencies": {
-    "@types/mocha": "^10.0.10",
-    "@types/node": "^18.19.0",
-    "@types/vscode": "^1.80.0",
-    "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^3.0.0",
-    "esbuild": "^0.24.0",
-    "mocha": "^12.0.3",
-    "typescript": "^5.5.0"
-  }
+    },
+    "scripts": {
+        "typecheck": "tsc --noEmit -p .",
+        "build": "node esbuild.js",
+        "test": "tsc -p tsconfig.test.json && node --test out/test/*.test.js",
+        "vscode:prepublish": "node esbuild.js --production",
+        "package": "npm run typecheck && npm test && vsce package --no-dependencies --allow-missing-repository",
+        "test:integration": "npm run build && tsc -p tsconfig.test.json && node out/test/integration/runTest.js",
+        "test:all": "npm test && npm run test:integration"
+    },
+    "devDependencies": {
+        "@types/mocha": "^10.0.10",
+        "@types/node": "^18.19.0",
+        "@types/vscode": "^1.80.0",
+        "@vscode/test-electron": "^3.1.0",
+        "@vscode/vsce": "^3.0.0",
+        "esbuild": "^0.24.0",
+        "mocha": "^12.0.3",
+        "typescript": "^5.5.0"
+    }
 }

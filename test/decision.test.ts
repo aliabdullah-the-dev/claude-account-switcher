@@ -9,7 +9,7 @@ const base: StartupInput = {
   mode: 'ask',
   choice: undefined,
   answeredRecently: false,
-  appliedRecently: false,
+  applyPending: false,
   onboardingJustShown: false,
 };
 const d = (o: Partial<StartupInput>) => decideStartup({ ...base, ...o });
@@ -30,7 +30,7 @@ test('saved account still applies when startupPrompt=never', () => {
 });
 
 test('loop guard stops repeated apply', () => {
-  assert.deepEqual(d({ choice: { mode: 'account', account: 'Work' }, appliedRecently: true }), {
+  assert.deepEqual(d({ choice: { mode: 'account', account: 'Work' }, applyPending: true }), {
     action: 'loop-guard',
     account: 'Work',
   });

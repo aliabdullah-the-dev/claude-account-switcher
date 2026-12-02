@@ -4,10 +4,13 @@ import * as vscode from 'vscode';
 import {
   Account,
   EnvVar,
+  accountFolder,
   applyAccount,
   currentDir,
-  expand,
+  envDirFor,
   findActive,
+  isMain,
+  mainAccount,
   mainDir,
   readEmail,
   sameDir,
@@ -20,7 +23,7 @@ import {
 import { decideStartup, StartupPromptMode } from './decision';
 import { checkFileSymlinks } from './devmode';
 import { excludeFromGit } from './gitExclude';
-import { describeSession, findBusySessions } from './activity';
+import { describeSession, findBusySessions, findOpenSessions, isVsCodeSession, sessionProject } from './activity';
 import { ITEM_CAVEATS, checkLinks, linkShared, unlinkShared } from './linker';
 import { ProjectChoice, ProjectStore } from './projectStore';
 
@@ -32,12 +35,26 @@ const CLAUDE_EXTENSION_ID = 'anthropic.claude-code';
 const KEY_ONBOARDING_DONE = 'onboardingDone';
 const KEY_LAST_APPLY = 'lastApply';
 const KEY_ANSWERED_AT = 'answeredAt';
+const KEY_PROMPTED_SESSION = 'promptedSession';
 const KEY_WORKSPACE_REFUSED = 'workspaceRefusedFor';
 const KEY_PENDING_SETUP = 'pendingAccountSetup';
 const KEY_LINKED = 'linkedItems';
+const KEY_ONCE_PICKS = 'oncePicks';
+const KEY_MAIN_DIR = 'mainDir';
 const PENDING_SETUP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const RECENT_MS = 20_000;
+/** How long an apply record or an answer stays valid if the window is never reloaded. Not a timing guess for the reload itself. */
+const APPLY_RECORD_MAX_AGE_MS = 30 * 60 * 1000;
+const ANSWER_MAX_AGE_MS = 30 * 60 * 1000;
+/** After this many "Use now" picks of the same account in a row, offer to remember it for the project. */
+const OFFER_REMEMBER_AFTER = 2;
 const RELOAD_DELAY_MS = 600;
+
+/** Written before a startup apply. Cleared once the account shows up active, which is what arms the loop guard. */
+interface ApplyRecord {
+  key?: string;
+  account?: string;
+  ts?: number;
+}
 
 type AskChoice =
   | { kind: 'once'; account: Account }
@@ -99,8 +116,14 @@ function effectiveEnv(): EnvVar[] | undefined {
   return vscode.workspace.getConfiguration(CLAUDE).get<EnvVar[]>(ENV_KEY);
 }
 
+/** The CLAUDE_CONFIG_DIR value for an account, '' for the default folder. Also what readEmail expects. */
 function accountDir(a: Account): string {
-  return a.configDir ? expand(a.configDir) : '';
+  return envDirFor(a);
+}
+
+/** The folder every other account links its shared items to. */
+function mainFolder(): string {
+  return mainDir(accounts());
 }
 
 function activeAccount(list: Account[]): Account | undefined {
@@ -285,18 +308,22 @@ function workspaceOverride(): string {
 
 type SwitchOutcome = 'unchanged' | 'changed' | 'failed' | 'cancelled';
 
+function sessionDirs(): { account: string; dir: string }[] {
+  return accounts().map((a) => ({ account: a.label, dir: accountFolder(a) }));
+}
+
 /**
  * Switching changes the account for every window and reloading stops any chat that is running.
- * If Claude is working or waiting for you in any window, warn first. Returns false to stop.
+ * If Claude is working or waiting for you in any window, warn first.
+ * Returns 'clear' when nothing was running, 'accepted' after Switch Anyway, 'cancelled' to stop.
  */
-async function confirmNoClaudeWorking(action: string): Promise<boolean> {
+async function confirmNoClaudeWorking(action: string): Promise<'clear' | 'accepted' | 'cancelled'> {
   if (ownConfig().get<boolean>('warnWhenClaudeBusy') === false) {
-    return true;
+    return 'clear';
   }
-  const dirs = accounts().map((a) => ({ account: a.label, dir: a.configDir ? accountDir(a) : mainDir() }));
-  const busy = findBusySessions(dirs);
+  const busy = findBusySessions(sessionDirs());
   if (!busy.length) {
-    return true;
+    return 'clear';
   }
   out.warn(`Claude is active: ${busy.map(describeSession).join('; ')}`);
   const list = busy.map(describeSession).join(', ');
@@ -305,14 +332,80 @@ async function confirmNoClaudeWorking(action: string): Promise<boolean> {
     { modal: true },
     'Switch Anyway'
   );
-  return pick === 'Switch Anyway';
+  return pick === 'Switch Anyway' ? 'accepted' : 'cancelled';
+}
+
+/** True when a switch will land in the user-level setting, so it reaches every window. */
+function writesGlobally(): boolean {
+  if (settingsScope() === 'global' || !vscode.workspace.workspaceFolders?.length) {
+    return true;
+  }
+  return context.globalState.get<string>(KEY_WORKSPACE_REFUSED) === claudeExtensionVersion();
+}
+
+function insideThisWindow(cwd: string): boolean {
+  if (!cwd) {
+    return false;
+  }
+  return (vscode.workspace.workspaceFolders ?? []).some((f) => {
+    if (f.uri.scheme !== 'file') {
+      return false;
+    }
+    const rel = path.relative(f.uri.fsPath, cwd); // case-insensitive on Windows
+    return !path.isAbsolute(rel) && rel.split(/[\\/]/)[0] !== '..';
+  });
+}
+
+/**
+ * A startup switch in global mode changes the account in every VS Code window, not just this one.
+ * If Claude chats are open in other windows on a different account, ask first. Returns false to stop.
+ */
+async function confirmOtherWindows(acct: Account): Promise<boolean> {
+  if (!writesGlobally() || ownConfig().get<boolean>('warnOtherWindows') === false) {
+    return true;
+  }
+  const others = findOpenSessions(sessionDirs()).filter(
+    (s) => s.account !== acct.label && isVsCodeSession(s) && !insideThisWindow(s.cwd)
+  );
+  if (!others.length) {
+    return true;
+  }
+  const byAccount = new Map<string, Set<string>>();
+  for (const s of others) {
+    const set = byAccount.get(s.account) ?? new Set<string>();
+    set.add(sessionProject(s));
+    byAccount.set(s.account, set);
+  }
+  const list = Array.from(byAccount, ([account, projects]) => `${Array.from(projects).join(', ')} on ${account}`).join('; ');
+  out.info(`Other windows with Claude open: ${list}`);
+  const switchAll = 'Switch All Windows';
+  const guide = 'Two windows, two accounts';
+  const pick = await vscode.window.showWarningMessage(
+    `Switching ${projectName()} to ${acct.label} changes the Claude account in every VS Code window, because the account is stored globally. Claude is open in other windows (${list}). Their open chats keep their account until those windows reload, and new chats there will use ${acct.label}. To keep separate accounts in separate windows, use VS Code Profiles.`,
+    { modal: true },
+    switchAll,
+    guide
+  );
+  if (pick === guide) {
+    await openProfileGuide();
+  }
+  if (pick !== switchAll) {
+    out.info(`Kept the current account instead of switching to ${acct.label}.`);
+    return false;
+  }
+  return true;
 }
 
 async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promise<SwitchOutcome> {
   if (how !== 'api') {
     const current = activeAccount(accounts());
     if (!current || current.label !== acct.label) {
-      if (!(await confirmNoClaudeWorking(`Switching to ${acct.label}`))) {
+      const busy = await confirmNoClaudeWorking(`Switching to ${acct.label}`);
+      if (busy === 'cancelled') {
+        return 'cancelled';
+      }
+      // The busy warning already covers other windows, so only ask once.
+      if (how === 'startup' && busy === 'clear' && !(await confirmOtherWindows(acct))) {
         return 'cancelled';
       }
     }
@@ -334,6 +427,10 @@ async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promi
   if (!changed) {
     return 'unchanged';
   }
+  if (how === 'manual' && projectKey()) {
+    // Choosing from the status bar answers the startup question, so the reload that follows does not ask again.
+    await markPromptedThisSession();
+  }
   out.info(`Switched to ${acct.label} (${accountDir(acct) || 'default folder'}) via ${how}.`);
 
   const override = settingsScope() === 'global' ? workspaceOverride() : '';
@@ -347,9 +444,12 @@ async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promi
     return 'changed';
   }
 
+  if (how === 'startup') {
+    const record: ApplyRecord = { key: projectKey(), account: acct.label, ts: Date.now() };
+    await context.globalState.update(KEY_LAST_APPLY, record);
+  }
+
   if (how === 'startup' && ownConfig().get<boolean>('autoReload', true)) {
-    const key = projectKey();
-    await context.globalState.update(KEY_LAST_APPLY, { key, ts: Date.now() });
     vscode.window.setStatusBarMessage(`Claude account: switching to ${acct.label}, reloading...`, RELOAD_DELAY_MS + 1000);
     await new Promise((r) => setTimeout(r, RELOAD_DELAY_MS));
     await vscode.commands.executeCommand('workbench.action.reloadWindow');
@@ -399,6 +499,41 @@ async function switchTo(acct: Account, how: 'startup' | 'manual' | 'api'): Promi
 
 // ---------------------------------------------------------------- pickers
 
+/**
+ * A single-choice picker that opens with `active` highlighted. showQuickPick always highlights the
+ * first item, so this uses createQuickPick, which lets us choose the starting item.
+ */
+function pickOne<T extends vscode.QuickPickItem>(
+  items: readonly T[],
+  opts: { title?: string; placeHolder?: string; ignoreFocusOut?: boolean; active?: T }
+): Promise<T | undefined> {
+  const qp = vscode.window.createQuickPick<T>();
+  qp.items = items;
+  qp.title = opts.title;
+  qp.placeholder = opts.placeHolder;
+  qp.ignoreFocusOut = !!opts.ignoreFocusOut;
+  if (opts.active) {
+    qp.activeItems = [opts.active];
+  }
+  return new Promise<T | undefined>((resolve) => {
+    let settled = false;
+    const finish = (value: T | undefined): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(value);
+      qp.dispose();
+    };
+    qp.onDidAccept(() => finish(qp.selectedItems[0] ?? qp.activeItems[0]));
+    qp.onDidHide(() => finish(undefined));
+    qp.show();
+    if (opts.active) {
+      qp.activeItems = [opts.active]; // set again after show, some VS Code versions reset it on show
+    }
+  });
+}
+
 async function askWhichAccount(opts: { allowDisable: boolean }): Promise<AskChoice | undefined> {
   const list = accounts();
   if (!list.length) {
@@ -437,10 +572,11 @@ async function askWhichAccount(opts: { allowDisable: boolean }): Promise<AskChoi
       choice: { kind: 'disableStartup' },
     });
   }
-  const picked = await vscode.window.showQuickPick(items, {
+  const picked = await pickOne(items, {
     title: `Claude Code: which account for ${projectName()}?`,
     placeHolder: 'Pick an account, or press Escape to decide later',
     ignoreFocusOut: true,
+    active: items.find((i) => i.choice?.kind === 'once' && i.choice.account === active),
   });
   return picked?.choice;
 }
@@ -449,10 +585,64 @@ async function markAnswered(): Promise<void> {
   await context.workspaceState.update(KEY_ANSWERED_AT, Date.now());
 }
 
+/**
+ * Identifies the running VS Code. The extension host is a child of VS Code's main process, which survives
+ * window reloads and changes when VS Code restarts. If this ever misjudges, the prompt just asks once more.
+ */
+function vsCodeSession(): string {
+  return String(process.ppid);
+}
+
+/** The startup prompt was shown, or the account was chosen by hand, for this project in this VS Code session. */
+async function markPromptedThisSession(): Promise<void> {
+  await context.workspaceState.update(KEY_PROMPTED_SESSION, vsCodeSession());
+}
+
+type OncePicks = Record<string, { account: string; count: number }>;
+
+/** Counts "Use now" picks in a row per project. Returns the new count for this account. */
+async function countOncePick(key: string, account: string): Promise<number> {
+  const all: OncePicks = { ...(context.globalState.get<OncePicks>(KEY_ONCE_PICKS) ?? {}) };
+  const count = all[key]?.account === account ? all[key].count + 1 : 1;
+  all[key] = { account, count };
+  await context.globalState.update(KEY_ONCE_PICKS, all);
+  return count;
+}
+
+async function forgetOncePicks(key: string): Promise<void> {
+  const all: OncePicks = { ...(context.globalState.get<OncePicks>(KEY_ONCE_PICKS) ?? {}) };
+  if (key in all) {
+    delete all[key];
+    await context.globalState.update(KEY_ONCE_PICKS, all);
+  }
+}
+
+/** After the same "Use now" pick a few times in a row, offer to save it so the prompt stops. */
+async function offerToRemember(key: string, acct: Account): Promise<boolean> {
+  const count = await countOncePick(key, acct.label);
+  if (count < OFFER_REMEMBER_AFTER) {
+    return false;
+  }
+  const always = `Always use ${acct.label} here`;
+  const pick = await vscode.window.showInformationMessage(
+    `You picked ${acct.label} for ${projectName()} ${count} times in a row. Save it for this project so you are not asked again?`,
+    always,
+    'Just this time'
+  );
+  return pick === always;
+}
+
 async function handleAskChoice(choice: AskChoice): Promise<void> {
   const key = projectKey();
+  if (key && choice.kind !== 'once') {
+    await forgetOncePicks(key);
+  }
   switch (choice.kind) {
     case 'once':
+      if (key && (await offerToRemember(key, choice.account))) {
+        await handleAskChoice({ kind: 'remember', account: choice.account });
+        return;
+      }
       await markAnswered();
       await switchTo(choice.account, 'startup');
       return;
@@ -495,18 +685,35 @@ async function runStartup(onboardingJustShown: boolean): Promise<void> {
   const list = accounts();
   const key = projectKey();
   const active = activeAccount(list);
-  const lastApply = context.globalState.get<{ key?: string; ts?: number }>(KEY_LAST_APPLY);
-  const answeredAt = context.workspaceState.get<number>(KEY_ANSWERED_AT) ?? 0;
   const now = Date.now();
+
+  // Loop guard: an apply record for this project that is still open means the last apply did not stick.
+  // The record is cleared as soon as its account shows up active, so a slow reload cannot slip past it.
+  let lastApply = context.globalState.get<ApplyRecord>(KEY_LAST_APPLY);
+  if (lastApply && (now - (lastApply.ts ?? 0) > APPLY_RECORD_MAX_AGE_MS || (lastApply.key === key && lastApply.account === active?.label))) {
+    await context.globalState.update(KEY_LAST_APPLY, undefined);
+    lastApply = undefined;
+  }
+  const choice = key ? store.get(key) : undefined;
+  const applyPending =
+    !!lastApply && lastApply.key === key && choice?.mode === 'account' && lastApply.account === choice.account;
+
+  // An answer counts once: for the next start only (normally the reload it caused), however long that takes.
+  const answeredAt = context.workspaceState.get<number>(KEY_ANSWERED_AT);
+  if (answeredAt !== undefined) {
+    await context.workspaceState.update(KEY_ANSWERED_AT, undefined);
+  }
+  // The prompt is about opening a project, not reloading a window: ask at most once per VS Code session.
+  const promptedThisSession = context.workspaceState.get<string>(KEY_PROMPTED_SESSION) === vsCodeSession();
 
   const decision = decideStartup({
     hasProject: !!key,
     accountLabels: list.map((a) => a.label),
     activeLabel: active?.label,
     mode: startupMode(),
-    choice: key ? store.get(key) : undefined,
-    answeredRecently: now - answeredAt < RECENT_MS,
-    appliedRecently: !!lastApply && lastApply.key === key && now - (lastApply.ts ?? 0) < RECENT_MS,
+    choice,
+    answeredRecently: promptedThisSession || (answeredAt !== undefined && now - answeredAt < ANSWER_MAX_AGE_MS),
+    applyPending,
     onboardingJustShown,
   });
   out.info(`Startup decision: ${JSON.stringify(decision)}`);
@@ -522,11 +729,14 @@ async function runStartup(onboardingJustShown: boolean): Promise<void> {
       return;
     }
     case 'loop-guard':
+      // Close the record so a later reload tries once more instead of staying stuck.
+      await context.globalState.update(KEY_LAST_APPLY, undefined);
       void vscode.window.showWarningMessage(
         `Tried to switch to ${decision.account} for this project, but the setting did not stick. Another extension or a settings sync may be resetting claudeCode.environmentVariables.`
       );
       return;
     case 'ask': {
+      await markPromptedThisSession();
       const choice = await askWhichAccount({ allowDisable: true });
       if (choice) {
         await handleAskChoice(choice);
@@ -596,7 +806,10 @@ async function cmdSwitch(): Promise<void> {
       account: a,
     }))
   );
-  const picked = await vscode.window.showQuickPick(items, { placeHolder: 'Switch Claude Code account' });
+  const picked = await pickOne(items, {
+    placeHolder: 'Switch Claude Code account',
+    active: items.find((i) => i.account && i.account === active),
+  });
   if (picked?.reload) {
     await vscode.commands.executeCommand('workbench.action.reloadWindow');
   } else if (picked?.account) {
@@ -716,7 +929,8 @@ async function cmdConfigureScope(): Promise<void> {
 }
 
 async function cmdLinkShared(): Promise<void> {
-  const list = accounts().filter((a) => a.configDir);
+  const all = accounts();
+  const list = all.filter((a) => !isMain(a, all));
   if (!list.length) {
     void vscode.window.showInformationMessage(
       'Add a second account first with "Claude Accounts: Add Account".'
@@ -724,8 +938,8 @@ async function cmdLinkShared(): Promise<void> {
     return;
   }
   const picked = await vscode.window.showQuickPick(
-    list.map((a) => ({ label: a.label, detail: accountDir(a), account: a })),
-    { placeHolder: 'Link shared folders into which account?' }
+    list.map((a) => ({ label: a.label, detail: accountFolder(a), account: a })),
+    { placeHolder: `Link shared folders from ${mainAccount(all)?.label ?? 'the main account'} into which account?` }
   );
   if (picked) {
     await linkAccount(picked.account, { confirm: true });
@@ -749,8 +963,12 @@ async function linkAccount(acct: Account, opts: { confirm: boolean }): Promise<v
       return;
     }
   }
-  const main = mainDir();
-  const target = accountDir(acct);
+  if (isMain(acct, accounts())) {
+    void vscode.window.showInformationMessage(`${acct.label} is the main account. The other accounts link to it.`);
+    return;
+  }
+  const main = mainFolder();
+  const target = accountFolder(acct);
   let items = sharedItems();
   const caveatItems = items.filter((i) => i in ITEM_CAVEATS);
   let toUnlink: string[] = [];
@@ -851,10 +1069,10 @@ function findBrokenLinks(): BrokenLinks[] {
   const broken: BrokenLinks[] = [];
   for (const acct of accounts()) {
     const items = map[acct.label];
-    if (!acct.configDir || !items?.length) {
+    if (isMain(acct, accounts()) || !items?.length) {
       continue;
     }
-    const bad = checkLinks(mainDir(), accountDir(acct), items)
+    const bad = checkLinks(mainFolder(), accountFolder(acct), items)
       .filter((h) => h.state !== 'ok')
       .map((h) => h.item);
     if (bad.length) {
@@ -887,7 +1105,7 @@ async function verifyLinks(manual: boolean): Promise<void> {
     return;
   }
   for (const b of broken) {
-    const results = linkShared(mainDir(), accountDir(b.account), b.items);
+    const results = linkShared(mainFolder(), accountFolder(b.account), b.items);
     for (const r of results) {
       out.info(`  repair ${b.account.label} ${r.status.padEnd(7)} ${r.item}  ${r.detail}`);
     }
@@ -898,6 +1116,63 @@ async function verifyLinks(manual: boolean): Promise<void> {
     }
   }
   void vscode.window.showInformationMessage('Shared links repaired.');
+}
+
+// ---------------------------------------------------------------- main account changes
+
+/**
+ * Remembers the main folder. When it changes (a different account marked main, or the main account's
+ * folder edited) and accounts were linked to the old one, offer to relink them to the new main.
+ * Returns true when it asked, so the startup link check does not report the same thing again.
+ */
+function maybeHandleMainChange(): boolean {
+  const current = mainFolder();
+  const stored = context.globalState.get<string>(KEY_MAIN_DIR);
+  void context.globalState.update(KEY_MAIN_DIR, current);
+  if (!stored || sameDir(stored, current)) {
+    return false;
+  }
+  const map = linkedMap();
+  const items = Array.from(new Set(Object.values(map).flat()));
+  if (!items.length) {
+    return false;
+  }
+  const list = accounts();
+  const main = mainAccount(list);
+  const others = list.filter((a) => !isMain(a, list));
+  out.info(`Main folder changed from ${stored} to ${current}.`);
+  void (async () => {
+    const pick = await vscode.window.showWarningMessage(
+      `The main account is now ${main?.label ?? 'a different account'} (${current}). Your accounts were linked to ${stored}. Relink ${others.map((a) => a.label).join(', ')} to the new main folder? Links to the old folder are replaced, and real files in the way are renamed to .bak, never deleted. Close other Claude Code sessions first.`,
+      { modal: true },
+      'Relink'
+    );
+    if (pick !== 'Relink') {
+      out.info('Relink after the main change was postponed. The link check will offer a repair.');
+      return;
+    }
+    let failed = false;
+    for (const acct of others) {
+      const results = linkShared(current, accountFolder(acct), items);
+      for (const r of results) {
+        out.info(`  relink ${acct.label} ${r.status.padEnd(7)} ${r.item}  ${r.detail}`);
+      }
+      recordLinked(acct, results.filter((r) => r.status === 'linked' || r.status === 'ok').map((r) => r.item));
+      failed = failed || results.some((r) => r.status === 'error');
+    }
+    if (main && linkedMap()[main.label]) {
+      const next = { ...linkedMap() };
+      delete next[main.label]; // the main account is not linked to anything
+      await context.globalState.update(KEY_LINKED, next);
+    }
+    if (failed) {
+      out.show(true);
+      void vscode.window.showErrorMessage('Some items could not be relinked. See the output panel.');
+    } else {
+      void vscode.window.showInformationMessage(`Relinked to ${main?.label ?? 'the new main account'}.`);
+    }
+  })();
+  return true;
 }
 
 // ---------------------------------------------------------------- add account wizard
@@ -945,7 +1220,7 @@ async function cmdAddAccount(): Promise<void> {
 }
 
 async function beginAccountSetup(acct: Account): Promise<void> {
-  if (!(await confirmNoClaudeWorking(`Setting up ${acct.label}`))) {
+  if ((await confirmNoClaudeWorking(`Setting up ${acct.label}`)) === 'cancelled') {
     return;
   }
   if ((await switchTo(acct, 'api')) === 'failed') {
@@ -974,7 +1249,7 @@ function maybeResumeAccountSetup(): boolean {
   }
   void context.globalState.update(KEY_PENDING_SETUP, undefined);
   const acct = accounts().find((a) => a.label === pending.label);
-  if (!acct || !acct.configDir || Date.now() - (pending.ts ?? 0) > PENDING_SETUP_MAX_AGE_MS) {
+  if (!acct || isMain(acct, accounts()) || Date.now() - (pending.ts ?? 0) > PENDING_SETUP_MAX_AGE_MS) {
     return false;
   }
   void (async () => {
@@ -1084,7 +1359,9 @@ export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
   refreshStatus();
   const firstRun = maybeShowWelcome();
   const resumedSetup = maybeResumeAccountSetup();
-  void verifyLinks(false);
+  if (!maybeHandleMainChange()) {
+    void verifyLinks(false);
+  }
   const ready = runStartup(firstRun || resumedSetup).catch((err) => {
     out.error(`Startup flow failed: ${String(err)}`);
   });

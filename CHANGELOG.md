@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.6.2
+
+- Fix: after switching from the status bar, the window reload showed the startup prompt again, and picking the same account then offered to save it. A status bar switch now counts as the answer for that project.
+- The startup prompt asks at most once per project each time VS Code starts. Reloading the window, for example after a switch or an extension update, no longer brings it back. It returns the next time VS Code starts, unless the project has a saved choice.
+
+## 1.6.1
+
+- The account pickers (the startup prompt and the status bar switcher) now open with the active account highlighted, so Enter keeps it. Before, the first item was always highlighted. If the active folder is not one of your accounts, the first item is highlighted as before.
+
+## 1.6.0
+
+- New: choose the main account, the one the others link to, with `"main": true` on an account. Without it, the account on the default folder is main, else the first account. Before, the main folder was always `~/.claude`.
+- When the main account changes, the extension asks once to relink the other accounts. Links to the old main folder are replaced, real files are renamed to `.bak`, and items that already share the same data are left alone, so promoting a linked account cannot create a link loop.
+- The default folder written out as `${home}/.claude` now counts as the default account: it shows as that account instead of "custom", and switching to it removes `CLAUDE_CONFIG_DIR` instead of writing it, which would have made Claude Code look for the login in the wrong place.
+- Fix: the publisher is `ali-abdullah` again. A comma-separated publisher changed the extension ID, so VS Code did not load it and saved state would have been lost.
+- Security: `claudeAccounts.accounts`, `claudeAccounts.sharedItems` and `claudeAccounts.settingsScope` are now user settings only. A project's `.vscode/settings.json` can no longer define accounts, which could have pointed `CLAUDE_CONFIG_DIR` at a folder inside the repository.
+- The reload loop guard no longer depends on timing. Before a startup apply the extension records which account it applied, clears the record once that account shows up active, and warns if it is still not active on the next start, however long the reload took. An answer to the startup prompt now skips only the next start, also without a time limit.
+- Picking *Use now* for the same account twice in a row in a project offers to save it, so the prompt stops.
+- New: when a project opens and its account would be applied globally, the extension asks first if Claude is open in other VS Code windows on a different account, since the switch changes every window. Offers the Profiles guide. Terminal sessions and chats in the window being opened are not counted. New setting `claudeAccounts.warnOtherWindows` (default on).
+- README: fixed the per project fallback wording, pointed the global mode limitation at Profiles, and listed the missing settings and commands.
+
 ## 1.5.0
 
 - Switching now checks whether Claude Code is working in any window. If a chat is running a turn or waiting for your permission, you get a warning that names the account and project, and Switch Anyway is the only way to continue. Idle chats do not warn. The check covers every configured account folder, so a window on another account is included.

@@ -18,14 +18,19 @@ type Env = Array<{ name: string; value: string }>;
 
 const claude = () => vscode.workspace.getConfiguration('claudeCode');
 const own = () => vscode.workspace.getConfiguration('claudeAccounts');
-const hasClaudeSetting = () => claude().inspect(KEY) !== undefined;
+// inspect() returns an object even for a setting nobody registered, so check for the extension that registers it.
+const hasClaudeSetting = () => !!vscode.extensions.getExtension('anthropic.claude-code');
 const workspaceRoot = () => vscode.workspace.workspaceFolders![0].uri.fsPath;
 const wsValue = () => claude().inspect<Env>(KEY)?.workspaceValue;
 const globalValue = () => claude().inspect<Env>(KEY)?.globalValue;
 
 async function reset(): Promise<void> {
   if (hasClaudeSetting()) {
-    await claude().update(KEY, undefined, vscode.ConfigurationTarget.Workspace);
+    try {
+      await claude().update(KEY, undefined, vscode.ConfigurationTarget.Workspace);
+    } catch {
+      /* versions that only allow user-level values refuse even clearing it here, and there is nothing to clear */
+    }
     await claude().update(KEY, undefined, vscode.ConfigurationTarget.Global);
   }
   await own().update('settingsScope', undefined, vscode.ConfigurationTarget.Global);

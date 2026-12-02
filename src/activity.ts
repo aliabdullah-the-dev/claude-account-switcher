@@ -25,17 +25,28 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+/** Any running Claude Code process, whatever it is doing. */
+export interface OpenSession {
+  account: string;
+  pid: number;
+  /** 'busy', 'waiting', 'idle' or whatever newer Claude Code versions write. */
+  status: string;
+  cwd: string;
+  name: string;
+  /** How it was started, for example 'claude-vscode' or 'cli'. Empty when the file does not say. */
+  entrypoint: string;
+}
+
 /**
  * Looks in <configDir>/sessions/<pid>.json, which Claude Code keeps for each running process, and returns
- * the processes that are running a turn (busy) or waiting for permission or input (waiting).
- * Idle sessions and files left by a crashed process (pid no longer running) are ignored.
+ * every process that is still running. Files left by a crashed process (pid no longer running) are ignored.
  * The file format is not part of Claude Code's documented interface, so every field is read defensively.
  */
-export function findBusySessions(
+export function findOpenSessions(
   dirs: readonly ConfigDirRef[],
   alive: (pid: number) => boolean = pidAlive
-): BusySession[] {
-  const found: BusySession[] = [];
+): OpenSession[] {
+  const found: OpenSession[] = [];
   for (const { account, dir } of dirs) {
     const sessionsDir = path.join(dir, 'sessions');
     let files: string[];
@@ -52,16 +63,16 @@ export function findBusySessions(
       try {
         const raw = JSON.parse(fs.readFileSync(path.join(sessionsDir, file), 'utf8')) as Record<string, unknown>;
         const pid = typeof raw.pid === 'number' ? raw.pid : Number(m[1]);
-        const status = raw.status;
-        if ((status !== 'busy' && status !== 'waiting') || !alive(pid)) {
+        if (!alive(pid)) {
           continue;
         }
         found.push({
           account,
           pid,
-          status,
+          status: typeof raw.status === 'string' ? raw.status : '',
           cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
           name: typeof raw.name === 'string' ? raw.name : '',
+          entrypoint: typeof raw.entrypoint === 'string' ? raw.entrypoint : '',
         });
       } catch {
         /* unreadable or half-written file, skip it */
@@ -71,8 +82,27 @@ export function findBusySessions(
   return found;
 }
 
+/** The running processes that are running a turn (busy) or waiting for permission or input (waiting). */
+export function findBusySessions(
+  dirs: readonly ConfigDirRef[],
+  alive: (pid: number) => boolean = pidAlive
+): BusySession[] {
+  return findOpenSessions(dirs, alive)
+    .filter((s): s is OpenSession & { status: 'busy' | 'waiting' } => s.status === 'busy' || s.status === 'waiting')
+    .map(({ account, pid, status, cwd, name }) => ({ account, pid, status, cwd, name }));
+}
+
+/** Sessions started by the VS Code extension. The account setting only affects these, not terminal sessions. */
+export function isVsCodeSession(s: OpenSession): boolean {
+  return !s.entrypoint || s.entrypoint === 'claude-vscode';
+}
+
+/** The project folder name of a session, for messages. */
+export function sessionProject(s: { cwd: string; name: string; pid: number }): string {
+  return s.cwd ? s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd : s.name || `process ${s.pid}`;
+}
+
 /** A short line for a message, for example "Work: LMS (working)". */
 export function describeSession(s: BusySession): string {
-  const project = s.cwd ? s.cwd.split(/[\\/]/).filter(Boolean).pop() ?? s.cwd : s.name || `process ${s.pid}`;
-  return `${s.account}: ${project} (${s.status === 'busy' ? 'working' : 'waiting for you'})`;
+  return `${s.account}: ${sessionProject(s)} (${s.status === 'busy' ? 'working' : 'waiting for you'})`;
 }
