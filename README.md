@@ -132,4 +132,21 @@ npm run test:integration  # real VS Code in a throwaway profile
 npm run package
 ```
 
+## Releasing
+
+Releases are built by GitHub Actions (`.github/workflows/release.yml`). Pushing a version tag runs the typecheck and tests, packages the `.vsix`, and publishes a GitHub release with the file attached and the notes taken from `CHANGELOG.md`.
+
+1. Bump `version` in `package.json`, for example to `1.6.3`.
+2. Add a `## 1.6.3` section at the top of `CHANGELOG.md`. The release notes are every section added since the previous tag.
+3. Commit, then tag and push:
+
+   ```
+   git tag -a v1.6.3 -m "Release 1.6.3"
+   git push origin main --tags
+   ```
+
+The tag must match the `package.json` version, otherwise the workflow stops without releasing. Pushing to `main` without a tag does not release anything.
+
+To release a tag that already exists, open **Actions > Release > Run workflow** on GitHub and enter the tag, for example `v1.6.2`. Only this manual run asks for a tag; a pushed tag is picked up automatically.
+
 MIT licensed.
