@@ -84,6 +84,7 @@ function buildVscode(w: World): Any {
         lastStatusItem = { text: '', tooltip: '', command: '', backgroundColor: undefined, show() {}, hide() {}, dispose() {} };
         return lastStatusItem;
       },
+      onDidChangeWindowState: () => ({ dispose() {} }),
       createTerminal: () => ({ show() {}, sendText() {} }),
       setStatusBarMessage: () => ({ dispose() {} }),
       showQuickPick: async (items: Any[]) => {

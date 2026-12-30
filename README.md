@@ -81,6 +81,25 @@ When a project opens and its account would be applied globally (global mode, or 
 
 Both checks rely on files Claude Code keeps in each account's `sessions` folder, which are not a documented interface and may change between versions.
 
+## Which account a chat belongs to
+
+The status bar shows the active account, but an open chat can belong to a different account: the one it was started with. Claude Code will not send from a chat whose account differs from the one its process runs on. So the extension puts a marker next to Claude's own buttons (history, new session) in the activity bar of Claude's sidebar, and in the title bar of the Sessions list: a check when every chat in this window belongs to the account it runs on, a yellow warning when one does not. VS Code only allows fixed icons there, not text.
+
+Click the marker, or run **Claude Accounts: Show Which Account Each Chat Belongs To**, for the list of open chats and their accounts. For a chat that cannot send, it offers to switch to the chat's account or copies `/fork` for you. The owner comes from the chat's transcript and is matched to your accounts through each account's sign-in file, so chats from an account you have not set up here show as "another account". Turn this off with `claudeAccounts.showChatAccount`.
+
+## Tidying chats forked after a switch
+
+A Claude Code chat belongs to the account that started it. After a switch, an open chat from the other account refuses to send ("this session can't continue on your current sign-in") and offers `/fork`, which copies the whole conversation into a new chat on the current account. That leaves two entries in the chat list: the stuck original and "*title* (fork)".
+
+With `claudeAccounts.tidyForks` set, the extension tidies this up for you:
+
+- `rename`: once the fork has had a real reply on the new account, it gets the original's title, without "(fork)".
+- `renameAndArchive`: it also moves the original, and any other forks of it that could not send, to `archived-chats` in the main account's folder. Each archive keeps the chat's transcript, its side folder, file history and session data, with a manifest. **Claude Accounts: Restore an Archived Chat** puts one back. Nothing is ever deleted.
+
+It only acts on forks whose account differs from the original's, so a fork you make on purpose on the same account is never touched. An original that is still open in Claude Code is archived only after it closes, and an original that was used again after the fork is kept. After an automatic tidy, a notification offers *Undo*. Only one window acts on each fork. **Claude Accounts: Tidy Forked Chats Now** does the same on demand for forks from the last 30 days, after showing what it will do.
+
+This relies on Claude Code's transcript files, which are not a documented interface. When they look unfamiliar, it does nothing.
+
 ## Link check
 
 The extension remembers what it linked and checks at startup that each item is still a link. If Claude Code replaced one with a normal file, for example `history.jsonl` after `claude purge` under a linked account, you get a warning with a Repair button. Repair renames the replaced copy to `.bak` and links it again. Run **Claude Accounts: Verify Shared Links** to check on demand, or turn the startup check off with `claudeAccounts.verifyLinks`.
@@ -100,12 +119,14 @@ The extension remembers what it linked and checks at startup that each item is s
 | `claudeAccounts.verifyLinks` | `true` | At startup, check that shared items are still linked and offer a repair. |
 | `claudeAccounts.warnWhenClaudeBusy` | `true` | Before switching, warn if Claude is working or waiting for you in any window. |
 | `claudeAccounts.warnOtherWindows` | `true` | Before a startup switch that reaches every window, ask if Claude is open in other windows on a different account. |
+| `claudeAccounts.showChatAccount` | `true` | Show a marker in Claude's sidebar: a check when every open chat belongs to the account it runs on, a warning when one does not. Click it for each chat's account. |
+| `claudeAccounts.tidyForks` | `off` | After a switch: `rename` gives a working fork its original's title, `renameAndArchive` also archives the stuck original. See *Tidying chats forked after a switch*. |
 
 The settings marked *User settings only* are ignored in a project's `.vscode/settings.json`, so a cloned repository cannot change which folders are used as accounts or linked.
 
 ## Commands
 
-All are under the **Claude Accounts** category in the command palette: Add Account, Switch Account, Choose Account for This Project, Saved Account for This Project, Configure Startup Prompt, Choose Where the Account Is Stored, Two Windows Two Accounts (Profiles Guide), Link Shared Folders to an Account, Verify Shared Links, Open Terminal as Account, Check Windows Developer Mode, Open Windows Developer Settings, Open Extension Settings, Open Setup Walkthrough.
+All are under the **Claude Accounts** category in the command palette: Add Account, Switch Account, Choose Account for This Project, Saved Account for This Project, Configure Startup Prompt, Choose Where the Account Is Stored, Two Windows Two Accounts (Profiles Guide), Link Shared Folders to an Account, Verify Shared Links, Open Terminal as Account, Check Windows Developer Mode, Open Windows Developer Settings, Open Extension Settings, Open Setup Walkthrough, Tidy Forked Chats Now, Restore an Archived Chat, Show Which Account Each Chat Belongs To.
 
 ## How it works
 
@@ -116,6 +137,7 @@ Switching writes `CLAUDE_CONFIG_DIR` into your user-level `claudeCode.environmen
 - In global mode the setting is shared, so two windows cannot reliably use different accounts. Use VS Code Profiles for that (see *Two windows on two accounts*), or per project mode if your Claude Code version accepts it.
 - Per project mode depends on the Claude Code extension accepting workspace-level settings. It was refused on at least one tested version. Run `npm run test:integration` or follow `TESTING.md` section D to check yours, or use VS Code Profiles as described above.
 - After a switch, the Claude panel picks up the new account right away, but chats that were already open keep the previous account until the window reloads. If that account has no login, they report "Not logged in". The status bar shows a reload marker until you reload, and the `claudeAccounts.reloadAfterSwitch` setting chooses whether to be asked (default), reload automatically, or never be prompted.
+- A chat that was open when you switched cannot continue on the new account; that is Claude Code's rule. Use `/fork` in it, and let `claudeAccounts.tidyForks` clean up the duplicate. When a fork is renamed while it is open, Claude Code may write the old title again from memory; the extension puts the new title back for a day after tidying.
 - A `CLAUDE_CONFIG_DIR` set in a workspace's `.vscode/settings.json` overrides this extension. You get a warning when that happens.
 - If another extension or settings sync keeps resetting `claudeCode.environmentVariables`, startup stops after one attempt and tells you, instead of reloading in a loop. This does not depend on how long the reload takes. The next reload after the warning tries once more.
 - How fully the Claude Code extension honours `CLAUDE_CONFIG_DIR` depends on its version. Check the account shown in its sign-in panel after switching.

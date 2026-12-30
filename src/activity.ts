@@ -35,6 +35,10 @@ export interface OpenSession {
   name: string;
   /** How it was started, for example 'claude-vscode' or 'cli'. Empty when the file does not say. */
   entrypoint: string;
+  /** The chat (transcript id) this process has open. Empty when the file does not say. */
+  sessionId: string;
+  /** When the process last reported activity (epoch ms), 0 when the file does not say. */
+  updatedAt: number;
 }
 
 /**
@@ -73,6 +77,11 @@ export function findOpenSessions(
           cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
           name: typeof raw.name === 'string' ? raw.name : '',
           entrypoint: typeof raw.entrypoint === 'string' ? raw.entrypoint : '',
+          sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : '',
+          updatedAt: Math.max(
+            typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+            typeof raw.statusUpdatedAt === 'number' ? raw.statusUpdatedAt : 0
+          ),
         });
       } catch {
         /* unreadable or half-written file, skip it */

@@ -131,6 +131,36 @@ export function readEmail(configDir: string, home: string = os.homedir()): strin
   }
 }
 
+export interface AccountIdentity {
+  accountUuid: string;
+  organizationName: string;
+  email: string;
+}
+
+/**
+ * Best effort: who is signed in to an account folder, from Claude Code's .claude.json. Takes the same
+ * configDir as readEmail ('' for the default folder, whose file is ~/.claude.json). Undefined when signed out.
+ */
+export function readIdentity(configDir: string, home: string = os.homedir()): AccountIdentity | undefined {
+  try {
+    const file = configDir ? path.join(configDir, '.claude.json') : path.join(home, '.claude.json');
+    const json = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      oauthAccount?: { accountUuid?: unknown; organizationName?: unknown; emailAddress?: unknown };
+    };
+    const o = json.oauthAccount;
+    if (!o || typeof o.accountUuid !== 'string' || !o.accountUuid) {
+      return undefined;
+    }
+    return {
+      accountUuid: o.accountUuid,
+      organizationName: typeof o.organizationName === 'string' ? o.organizationName : '',
+      email: typeof o.emailAddress === 'string' ? o.emailAddress : '',
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Validates the user-provided accounts setting. Drops invalid and duplicate entries. */
 export function sanitizeAccounts(raw: unknown): Account[] {
   if (!Array.isArray(raw)) {

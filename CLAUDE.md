@@ -9,6 +9,10 @@ Author: Ali Abdullah. Lets people use several Claude Code accounts in VS Code, a
 - `src/decision.ts` pure startup decision (ask, apply, none, loop-guard)
 - `src/devmode.ts` real symlink probe for the Windows Developer Mode check
 - `src/gitExclude.ts` adds a pattern to `.git/info/exclude`
+- `src/activity.ts` running Claude Code processes from each account's `sessions` folder (no vscode import)
+- `src/forks.ts` finds chats forked after an account switch, plans and applies the rename and archive, restores archives (no vscode import)
+- `src/forkWatcher.ts` watches the transcript folders with Node's watcher and runs forks.ts when a fork has worked (no vscode import)
+- `src/chatOwner.ts` which account each open chat belongs to versus the account its process runs on (no vscode import). Feeds the `claudeAccounts.chatState` context key (none, ok, mismatch) behind the marker in Claude's sidebar title bar. Title bar buttons cannot show dynamic text, so the accounts are listed when the marker is clicked. The owner asked for no status bar item for this.
 - `src/extension.ts` all VS Code glue: status bar, pickers, commands, scope handling
 - `test/*.test.ts` unit tests plus `extension.test.ts`, which drives the real extension against a fake vscode API
 - `test/integration/` tests that run inside a real VS Code via @vscode/test-electron
@@ -30,7 +34,8 @@ Author: Ali Abdullah. Lets people use several Claude Code accounts in VS Code, a
 - Never delete user data. Existing files are renamed to `.bak`.
 - Keep the reload loop guard in `decision.ts` and `extension.ts`.
 - Do not write em dashes in user-facing text or docs.
-- Keep `src/accounts.ts`, `linker.ts`, `projectStore.ts`, `decision.ts`, `devmode.ts` and `gitExclude.ts` free of any `vscode` import so they stay unit-testable.
+- Keep `src/accounts.ts`, `linker.ts`, `projectStore.ts`, `decision.ts`, `devmode.ts`, `gitExclude.ts`, `activity.ts`, `forks.ts`, `forkWatcher.ts` and `chatOwner.ts` free of any `vscode` import so they stay unit-testable.
+- Fork tidying never deletes a chat: it moves it to `archived-chats` with a manifest. It only acts when the fork's account differs from the original's, the fork has a real reply (a `requestId`, not Claude Code's `<synthetic>` refusal), and the original is not open in a running process. Keep those three checks.
 
 ## Known facts
 - Observed on the owner's machine: the installed Claude Code extension refuses `claudeCode.environmentVariables` at workspace level. The extension falls back to global and remembers the refusal per Claude Code version (`workspaceRefusedFor` in globalState). Do not remove that memory, it prevents a warning on every switch.

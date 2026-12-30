@@ -13,6 +13,7 @@ import {
   mainAccount,
   mainDir,
   readEmail,
+  readIdentity,
   sameDir,
   sanitizeAccounts,
   slugify,
@@ -26,6 +27,19 @@ import { excludeFromGit } from './gitExclude';
 import { describeSession, findBusySessions, findOpenSessions, isVsCodeSession, sessionProject } from './activity';
 import { ITEM_CAVEATS, checkLinks, linkShared, unlinkShared } from './linker';
 import { ProjectChoice, ProjectStore } from './projectStore';
+import { ForkTidier, TidyMode } from './forkWatcher';
+import { ChatInfo, KnownAccount, describeChats, ownerLabel } from './chatOwner';
+import {
+  TidyPlan,
+  TidyResult,
+  appendTitle,
+  applyTidy,
+  claimFork,
+  findRecentForks,
+  listArchives,
+  planTidy,
+  restoreArchive,
+} from './forks';
 
 const SELF = 'claudeAccounts';
 const CLAUDE = 'claudeCode';
@@ -72,6 +86,10 @@ let statusItem: vscode.StatusBarItem;
 let out: vscode.LogOutputChannel;
 /** True after a switch that has not been followed by a window reload yet. */
 let reloadPending = false;
+let tidier: ForkTidier | undefined;
+let chatsReady = false;
+let lastChats: ChatInfo[] = [];
+let lastChatState = '';
 
 export interface ExtensionApi {
   /** Resolves when the startup flow for this window has finished. */
@@ -1312,6 +1330,267 @@ async function cmdOpenSettings(): Promise<void> {
   await vscode.commands.executeCommand('workbench.action.openSettings', SELF);
 }
 
+// ---------------------------------------------------------------- forked chats
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function tidyMode(): TidyMode {
+  const v = ownConfig().get<string>('tidyForks');
+  return v === 'rename' || v === 'renameAndArchive' ? v : 'off';
+}
+
+function projectsDirs(): string[] {
+  return accounts().map((a) => path.join(accountFolder(a), 'projects'));
+}
+
+function configDirs(): string[] {
+  return accounts().map((a) => accountFolder(a));
+}
+
+function archiveRoot(): string {
+  return path.join(mainFolder(), 'archived-chats');
+}
+
+function openSessionIds(): Set<string> {
+  return new Set(findOpenSessions(sessionDirs()).map((s) => s.sessionId).filter((id) => id.length > 0));
+}
+
+function quoted(title: string | undefined, fallback: string): string {
+  return title ? `"${title}"` : fallback;
+}
+
+function describePlan(plan: TidyPlan): string {
+  const parts: string[] = [];
+  if (plan.newTitle) {
+    parts.push(`rename ${quoted(plan.currentTitle, 'the fork')} to "${plan.newTitle}"`);
+  }
+  for (const a of plan.archive) {
+    parts.push(`archive ${quoted(a.title, a.sessionId)} (${a.why})`);
+  }
+  return parts.join('; ');
+}
+
+function describeResult(result: TidyResult): string {
+  const parts: string[] = [];
+  if (result.renamed) {
+    parts.push(`renamed ${quoted(result.renamed.from, 'the fork')} to "${result.renamed.to}"`);
+  }
+  if (result.archived.length === 1) {
+    parts.push(`archived ${quoted(result.archived[0].title, 'the original')}`);
+  } else if (result.archived.length > 1) {
+    parts.push(`archived ${result.archived.length} chats it replaces`);
+  }
+  return parts.join(' and ');
+}
+
+function undoTidy(result: TidyResult): void {
+  for (const rec of result.archived) {
+    restoreArchive(rec);
+  }
+  if (result.renamed?.from) {
+    appendTitle(result.plan.forkFile, result.plan.forkId, result.renamed.from);
+  }
+}
+
+async function showArchiveFolder(): Promise<void> {
+  fs.mkdirSync(archiveRoot(), { recursive: true });
+  await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(archiveRoot()));
+}
+
+async function notifyTidied(result: TidyResult): Promise<void> {
+  out.info(`Fork tidy (${result.plan.forkId}): ${describeResult(result)}`);
+  const pick = await vscode.window.showInformationMessage(
+    `Claude Accounts: tidied a chat forked after an account switch: ${describeResult(result)}.`,
+    'Undo',
+    'Show Archive'
+  );
+  if (pick === 'Undo') {
+    try {
+      undoTidy(result);
+      void vscode.window.showInformationMessage('Claude Accounts: undone. The chats are back as they were.');
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Claude Accounts: could not undo: ${String((err as Error).message ?? err)}`);
+    }
+  } else if (pick === 'Show Archive') {
+    await showArchiveFolder();
+  }
+}
+
+function syncTidier(): void {
+  if (!tidier) {
+    return;
+  }
+  const want = tidyMode() !== 'off';
+  if (want && !tidier.running) {
+    tidier.start();
+    out.info(`Fork tidy is on (${tidyMode()}). Archive: ${archiveRoot()}`);
+  } else if (!want && tidier.running) {
+    tidier.stop();
+    out.info('Fork tidy is off.');
+  }
+}
+
+async function cmdTidyForksNow(): Promise<void> {
+  const open = openSessionIds();
+  const plans = findRecentForks(projectsDirs(), archiveRoot(), 30 * DAY_MS, Date.now())
+    .map((file) => planTidy(file, { openSessionIds: open, archiveOriginal: true }))
+    .filter((p): p is TidyPlan => !!p && (!!p.newTitle || p.archive.length > 0));
+  if (plans.length === 0) {
+    void vscode.window.showInformationMessage(
+      'Claude Accounts: no chats to tidy. Only forks made after an account switch, that have had a reply, are tidied.'
+    );
+    return;
+  }
+  const lines = plans.map((p) => `- ${describePlan(p)}${p.notes.length ? ` (${p.notes.join('; ')})` : ''}`);
+  const go = await vscode.window.showWarningMessage(
+    `Tidy ${plans.length} forked chat${plans.length === 1 ? '' : 's'}?`,
+    {
+      modal: true,
+      detail: `${lines.join('\n')}\n\nArchived chats move to ${archiveRoot()} and can be restored with "Restore an Archived Chat".`,
+    },
+    'Tidy'
+  );
+  if (go !== 'Tidy') {
+    return;
+  }
+  let done = 0;
+  const problems: string[] = [];
+  for (const plan of plans) {
+    if (!claimFork(archiveRoot(), plan.forkId)) {
+      continue;
+    }
+    const result = applyTidy(plan, { configDirs: configDirs(), archiveRoot: archiveRoot() });
+    problems.push(...result.errors);
+    if (result.renamed || result.archived.length > 0) {
+      done += 1;
+      out.info(`Fork tidy (${plan.forkId}): ${describeResult(result)}`);
+    }
+  }
+  for (const p of problems) {
+    out.warn(`Fork tidy: ${p}`);
+  }
+  void vscode.window.showInformationMessage(
+    `Claude Accounts: tidied ${done} forked chat${done === 1 ? '' : 's'}.${problems.length ? ' Some steps failed; see the output log.' : ''}`
+  );
+}
+
+async function cmdRestoreArchivedChat(): Promise<void> {
+  const records = listArchives(archiveRoot());
+  if (records.length === 0) {
+    void vscode.window.showInformationMessage('Claude Accounts: there are no archived chats.');
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    records.map((r) => ({
+      label: r.title ?? r.sessionId,
+      description: new Date(r.archivedAt).toLocaleString(),
+      detail: `${r.reason}. ${path.basename(r.projectDir)}`,
+      record: r,
+    })),
+    { placeHolder: 'Which archived chat should go back to the chat list?' }
+  );
+  if (!picked) {
+    return;
+  }
+  restoreArchive(picked.record);
+  void vscode.window.showInformationMessage(`Claude Accounts: restored ${quoted(picked.record.title, 'the chat')}. It is in the chat list again.`);
+}
+
+// ---------------------------------------------------------------- whose chat is this
+
+const CHAT_STATE_KEY = 'claudeAccounts.chatState';
+
+function knownAccounts(): KnownAccount[] {
+  return accounts().map((a) => {
+    const id = readIdentity(accountDir(a));
+    return { label: a.label, dir: accountFolder(a), accountUuid: id?.accountUuid ?? '', organizationName: id?.organizationName ?? '' };
+  });
+}
+
+/** The Claude chats open in this window, with the account each one belongs to. */
+function chatsInThisWindow(): ChatInfo[] {
+  const sessions = findOpenSessions(sessionDirs()).filter((s) => isVsCodeSession(s) && insideThisWindow(s.cwd));
+  return describeChats(sessions, knownAccounts(), projectsDirs());
+}
+
+function describeChatLine(chat: ChatInfo): string {
+  const name = chat.name || 'Untitled chat';
+  return chat.canSend
+    ? `${name}: ${ownerLabel(chat)}`
+    : `${name}: belongs to ${ownerLabel(chat)}, runs on ${chat.runsOn}, so it cannot send`;
+}
+
+/**
+ * Updates the marker in the activity bar of Claude's sidebar through the chatState context key:
+ * 'none' hides it, 'ok' shows a check, 'mismatch' a warning. Title bar actions cannot show text, so the
+ * accounts themselves are listed when the marker is clicked.
+ */
+function refreshChats(): void {
+  if (!chatsReady) {
+    return;
+  }
+  let chats: ChatInfo[] = [];
+  if (ownConfig().get<boolean>('showChatAccount', true)) {
+    try {
+      chats = chatsInThisWindow();
+    } catch (err) {
+      out.warn(`Reading open chats failed: ${String(err)}`);
+    }
+  }
+  lastChats = chats;
+  const stuck = chats.filter((c) => !c.canSend);
+  const state = chats.length === 0 ? 'none' : stuck.length > 0 ? 'mismatch' : 'ok';
+  void vscode.commands.executeCommand('setContext', CHAT_STATE_KEY, state);
+  if (state !== lastChatState) {
+    lastChatState = state;
+    out.info(`Chat accounts: ${state}${chats.length ? `\n${chats.map((c) => `  ${describeChatLine(c)}`).join('\n')}` : ''}`);
+  }
+}
+
+async function cmdShowChatAccounts(): Promise<void> {
+  refreshChats();
+  if (lastChats.length === 0) {
+    void vscode.window.showInformationMessage('Claude Accounts: no Claude chats are open in this window.');
+    return;
+  }
+  const picked = await vscode.window.showQuickPick(
+    [...lastChats]
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((c) => ({
+        label: `${c.canSend ? '$(pass)' : '$(warning)'} ${c.name || 'Untitled chat'}`,
+        description: ownerLabel(c),
+        detail: c.canSend
+          ? `Belongs to the account it runs on (${c.runsOn}).`
+          : `Runs on ${c.runsOn} but belongs to ${ownerLabel(c)}, so Claude Code will not send from it.`,
+        chat: c,
+      })),
+    { placeHolder: 'The account each Claude chat in this window belongs to' }
+  );
+  if (!picked || picked.chat.canSend) {
+    return;
+  }
+  const chat = picked.chat;
+  const ownerAcct = chat.owner ? accounts().find((a) => a.label === chat.owner) : undefined;
+  const switchLabel = ownerAcct ? `Switch to ${ownerAcct.label}` : undefined;
+  const choice = await vscode.window.showWarningMessage(
+    `"${chat.name || 'This chat'}" belongs to ${ownerLabel(chat)}.`,
+    {
+      modal: true,
+      detail:
+        `It runs on ${chat.runsOn}, so it cannot send. Either switch to ${chat.owner ?? 'its account'} ` +
+        `and reload, or type /fork in the chat to continue a copy of it on ${chat.runsOn}.`,
+    },
+    ...(switchLabel ? [switchLabel] : []),
+    'Copy /fork'
+  );
+  if (choice === 'Copy /fork') {
+    await vscode.env.clipboard.writeText('/fork');
+    void vscode.window.showInformationMessage('Claude Accounts: copied /fork. Paste it into that chat and send it.');
+  } else if (switchLabel && choice === switchLabel && ownerAcct) {
+    await switchTo(ownerAcct, 'manual');
+  }
+}
+
 // ---------------------------------------------------------------- lifecycle
 
 export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
@@ -1349,12 +1628,47 @@ export function activate(ctx: vscode.ExtensionContext): ExtensionApi {
     reg('claudeAccounts.openProfileGuide', openProfileGuide),
     reg('claudeAccounts.addAccount', cmdAddAccount),
     reg('claudeAccounts.verifyLinks', () => verifyLinks(true)),
+    reg('claudeAccounts.tidyForksNow', cmdTidyForksNow),
+    reg('claudeAccounts.restoreArchivedChat', cmdRestoreArchivedChat),
+    reg('claudeAccounts.showChatAccounts', cmdShowChatAccounts),
+    reg('claudeAccounts.chatAccountsOk', cmdShowChatAccounts),
+    reg('claudeAccounts.chatAccountsMismatch', cmdShowChatAccounts),
+    vscode.window.onDidChangeWindowState((s) => {
+      if (s.focused) {
+        refreshChats();
+      }
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration(`${CLAUDE}.${ENV_KEY}`) || e.affectsConfiguration(SELF)) {
         refreshStatus();
+        refreshChats();
+      }
+      if (e.affectsConfiguration(`${SELF}.tidyForks`) || e.affectsConfiguration(`${SELF}.accounts`)) {
+        if (tidier?.running) {
+          tidier.stop(); // restart so a changed account list is watched too
+        }
+        syncTidier();
       }
     })
   );
+
+  tidier = new ForkTidier({
+    projectsDirs,
+    configDirs,
+    archiveRoot,
+    openSessionIds,
+    mode: tidyMode,
+    log: (m) => out.info(m),
+    onTidied: (r) => void notifyTidied(r),
+  });
+  ctx.subscriptions.push({ dispose: () => tidier?.stop() });
+  syncTidier();
+
+  chatsReady = true;
+  const chatTimer = setInterval(refreshChats, 15_000);
+  chatTimer.unref?.();
+  ctx.subscriptions.push({ dispose: () => clearInterval(chatTimer) });
+  refreshChats();
 
   refreshStatus();
   const firstRun = maybeShowWelcome();

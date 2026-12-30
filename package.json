@@ -2,7 +2,7 @@
     "name": "claude-account-switcher",
     "displayName": "Claude Account Switcher",
     "description": "Switch between multiple Claude Code accounts in VS Code, ask which one to use when a project opens, and keep history, memory and settings shared.",
-    "version": "1.6.2",
+    "version": "1.7.0",
     "publisher": "ali-abdullah",
     "author": {
         "name": "Ali Abdullah"
@@ -103,11 +103,63 @@
                 "category": "Claude Accounts"
             },
             {
+                "command": "claudeAccounts.tidyForksNow",
+                "title": "Tidy Forked Chats Now",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.restoreArchivedChat",
+                "title": "Restore an Archived Chat",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.showChatAccounts",
+                "title": "Show Which Account Each Chat Belongs To",
+                "category": "Claude Accounts"
+            },
+            {
+                "command": "claudeAccounts.chatAccountsOk",
+                "title": "Claude chats here belong to the account they run on (click for details)",
+                "icon": "$(pass)"
+            },
+            {
+                "command": "claudeAccounts.chatAccountsMismatch",
+                "title": "A Claude chat here belongs to another account and cannot send (click for details)",
+                "icon": {
+                    "light": "media/chat-warning-light.svg",
+                    "dark": "media/chat-warning-dark.svg"
+                }
+            },
+            {
                 "command": "claudeAccounts.verifyLinks",
                 "title": "Verify Shared Links",
                 "category": "Claude Accounts"
             }
         ],
+        "menus": {
+            "view/title": [
+                {
+                    "command": "claudeAccounts.chatAccountsOk",
+                    "when": "(view == claudeVSCodeSessionsList || view =~ /^claudeVSCodeSidebar/) && claudeAccounts.chatState == ok && config.claudeAccounts.showChatAccount",
+                    "group": "navigation@90"
+                },
+                {
+                    "command": "claudeAccounts.chatAccountsMismatch",
+                    "when": "(view == claudeVSCodeSessionsList || view =~ /^claudeVSCodeSidebar/) && claudeAccounts.chatState == mismatch && config.claudeAccounts.showChatAccount",
+                    "group": "navigation@90"
+                }
+            ],
+            "commandPalette": [
+                {
+                    "command": "claudeAccounts.chatAccountsOk",
+                    "when": "false"
+                },
+                {
+                    "command": "claudeAccounts.chatAccountsMismatch",
+                    "when": "false"
+                }
+            ]
+        },
         "configuration": {
             "title": "Claude Account Switcher",
             "properties": {
@@ -257,6 +309,26 @@
                     "type": "boolean",
                     "default": true,
                     "description": "When a project opens and its account would be applied globally, ask first if Claude chats are open in other VS Code windows on a different account, because the switch changes every window. Offers the VS Code Profiles guide for keeping separate accounts in separate windows."
+                },
+                "claudeAccounts.showChatAccount": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Show a marker next to Claude's own buttons in its sidebar and in the Sessions list's title bar: a check when every open Claude chat in this window belongs to the account it runs on, a warning when one belongs to another account and so cannot send. Click it to see each chat's account. Reads Claude Code's session files, which are not a documented interface."
+                },
+                "claudeAccounts.tidyForks": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "rename",
+                        "renameAndArchive"
+                    ],
+                    "enumDescriptions": [
+                        "Leave forked chats alone.",
+                        "Give a fork made after an account switch its original's title, without \"(fork)\".",
+                        "Rename the fork and move the original, plus any other forks of it that could not send, to the archive. Nothing is deleted: Restore an Archived Chat puts them back."
+                    ],
+                    "default": "off",
+                    "markdownDescription": "A chat belongs to the account that started it, so after a switch an open chat asks you to `/fork` it. This tidies up afterwards: once the fork has had a reply on the new account, it gets the original's title and (with `renameAndArchive`) the original moves to `archived-chats` in the main account's folder. Forks made on purpose on the same account are never touched, and a chat that is still open is archived only after it closes. Relies on Claude Code's transcript files, which are not a documented interface, so it does nothing when they look unfamiliar."
                 }
             }
         },

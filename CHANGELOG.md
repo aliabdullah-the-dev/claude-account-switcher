@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0
+
+- New: see which account each open chat belongs to. A chat belongs to the account that started it, which can differ from the active account, and then it cannot send. A marker next to Claude's own buttons in its sidebar, and in the Sessions list's title bar, shows a check, or a yellow warning when a chat in the window belongs to another account. Click it for every open chat and its account, with *Switch to* or *Copy /fork* for a chat that cannot send. New setting `claudeAccounts.showChatAccount` (default on) and command **Show Which Account Each Chat Belongs To**.
+- New: tidy chats forked after an account switch. A chat belongs to the account that started it, so after a switch an open chat asks you to `/fork` it, leaving a stuck original and "*title* (fork)". New setting `claudeAccounts.tidyForks` (default `off`): `rename` gives a fork that has worked on the new account its original's title; `renameAndArchive` also moves the original, and other forks of it that could not send, to `archived-chats` in the main account's folder. Forks made on purpose on the same account are left alone, open originals wait until they close, and originals used again after the fork are kept. Nothing is deleted: a notification offers Undo, and the new command **Restore an Archived Chat** puts an archive back. The new command **Tidy Forked Chats Now** does it on demand after showing what will change.
+
 ## 1.6.2
 
 - Fix: after switching from the status bar, the window reload showed the startup prompt again, and picking the same account then offered to save it. A status bar switch now counts as the answer for that project.
